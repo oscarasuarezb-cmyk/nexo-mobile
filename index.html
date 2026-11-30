@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#191816">
+  <meta name="description" content="NEXO móvil: tableros y tareas sincronizados con acceso controlado.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="favicon-48.png" type="image/png" sizes="48x48">
+  <link rel="icon" href="favicon-96.png" type="image/png" sizes="96x96">
+  <link rel="shortcut icon" href="icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <title>NEXO</title>
+</head>
+<body>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <section id="login" class="login-shell">
+    <div class="brand-mark">N</div>
+    <p class="eyebrow">ESPACIO DE TRABAJO</p>
+    <h1>Bienvenido a NEXO</h1>
+    <p class="muted">Tus tableros y tareas, disponibles desde cualquier dispositivo.</p>
+    <form id="login-form" class="login-card">
+      <label>Correo<input id="email" type="email" autocomplete="email" required></label>
+      <label>Contraseña<input id="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit">Ingresar</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </section>
+
+  <main id="app" class="app hidden">
+    <header class="topbar">
+      <button id="menu-btn" class="icon-btn" aria-label="Abrir tableros">☰</button>
+      <div><span class="logo">N</span><strong>NEXO</strong></div>
+      <button id="sync-btn" class="icon-btn" aria-label="Sincronizar">↻</button>
+    </header>
+
+    <aside id="drawer" class="drawer">
+      <div class="drawer-head"><strong>Mis tableros</strong><button id="close-drawer" class="icon-btn">×</button></div>
+      <div id="board-list" class="board-list"></div>
+      <button id="logout" class="quiet danger">Cerrar sesión</button>
+    </aside>
+    <div id="scrim" class="scrim"></div>
+
+    <section class="content">
+      <div class="board-heading">
+        <div><p id="role-label" class="eyebrow"></p><h2 id="board-title">Tus tableros</h2></div>
+        <button id="install-btn" class="install hidden">Instalar</button>
+      </div>
+      <div class="filters">
+        <select id="area-filter" aria-label="Filtrar por área"><option value="">Todas las áreas</option></select>
+        <select id="person-filter" aria-label="Filtrar por responsable"><option value="">Todas las personas</option></select>
+      </div>
+      <nav id="status-tabs" class="status-tabs"></nav>
+      <div id="empty" class="empty hidden"><span>▦</span><h3>No hay tareas para mostrar</h3><p>Selecciona otro tablero o cambia los filtros.</p></div>
+      <div id="columns" class="columns"></div>
+      <article id="page-view" class="page-view hidden"></article>
+    </section>
+  </main>
+
+  <dialog id="task-dialog">
+    <form id="task-form" method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow">DETALLE DE TAREA</p><h3 id="task-dialog-title">Tarea</h3></div><button value="cancel" class="icon-btn">×</button></div>
+      <label>Tarea<input id="task-title" required></label>
+      <div class="grid2">
+        <label>Estado<select id="task-status"></select></label>
+        <label>Área<input id="task-area" list="areas"></label>
+        <label>Responsable<input id="task-person" list="people"></label>
+        <label>Horas estimadas<input id="task-hours" type="number" min="0" step="0.5"></label>
+        <label>Fecha de inicio<input id="task-start" type="date"></label>
+        <label>Fecha límite<input id="task-due" type="date"></label>
+      </div>
+      <label>Lugar<input id="task-location"></label>
+      <label>Detalle<textarea id="task-details" rows="4"></textarea></label>
+      <label>Comentarios<textarea id="task-comments" rows="3"></textarea></label>
+      <div class="actions"><button id="delete-task" type="button" class="secondary danger">Eliminar</button><span class="action-spacer"></span><button value="cancel" class="secondary">Cancelar</button><button id="save-task" value="default" class="primary">Guardar cambios</button></div>
+    </form>
+  </dialog>
+  <datalist id="areas"></datalist><datalist id="people"></datalist>
+  <script src="app.js" defer></script>
+</body>
+</html>
+
