@@ -1,0 +1,135 @@
+const SUPABASE_URL='https://ejixleqymofmjkhitkfq.supabase.co';
+const SUPABASE_KEY='sb_publishable_LoWPZM4YPtteZhmkKzvXYg_c4GQDc9H';
+const STATUSES=['Sin empezar','En curso','Lista','Archivada'];
+const $=s=>document.querySelector(s);
+const state={session:null,userId:null,boards:[],board:null,workspace:null,pages:[],view:'board',pageId:null,role:'viewer',status:'',card:null,newCard:false,deferred:null};
+
+function toast(message){const e=$('#toast');e.textContent=message;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),2600)}
+function normalize(v){return String(v??'').trim()}
+function cardStatus(c){
+  const direct=normalize(c.status||c.column||c.state);
+  if(STATUSES.includes(direct))return direct;
+  const columnId=c.columnId||c.column_id||c.statusId||c.status_id;
+  const columns=state.board?.snapshot?.boardColumns||[];
+  const column=columns.find(x=>String(x.id)===String(columnId));
+  const mapped=normalize(column?.title||column?.name||column?.status);
+  return STATUSES.includes(mapped)?mapped:'Sin empezar';
+}
+function getCards(){return state.board?.snapshot?.boardCards||[]}
+function authHeaders(){return {apikey:SUPABASE_KEY,Authorization:`Bearer ${state.session.access_token}`,'Content-Type':'application/json'}}
+function decodeUser(token){try{return JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).sub}catch{return null}}
+function persist(){localStorage.setItem('nexo_session',JSON.stringify(state.session))}
+async function api(path,opts={}){const res=await fetch(SUPABASE_URL+path,{...opts,headers:{...authHeaders(),...(opts.headers||{})}});if(res.status===401&&state.session?.refresh_token){await refresh();return api(path,opts)}if(!res.ok)throw new Error((await res.text())||`Error ${res.status}`);return res.status===204?null:res.json()}
+async function refresh(){const r=await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:state.session.refresh_token})});if(!r.ok){logout();throw new Error('La sesión venció')}state.session=await r.json();state.userId=decodeUser(state.session.access_token);persist()}
+async function signIn(email,password){const r=await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify({email,password})});if(!r.ok){const x=await r.json().catch(()=>({}));throw new Error(x.error_description||x.msg||'No se pudo ingresar')}state.session=await r.json();state.userId=decodeUser(state.session.access_token);persist()}
+function logout(){localStorage.removeItem('nexo_session');state.session=null;state.boards=[];$('#app').classList.add('hidden');$('#login').classList.remove('hidden')}
+
+async function loadWorkspace(){
+  try{
+    const rows=await api(`/rest/v1/nexo_workspaces?select=snapshot,version,updated_at&user_id=eq.${state.userId}&limit=1`);
+    state.workspace=rows?.[0]||null;
+    const snap=state.workspace?.snapshot||{};
+    const pages=Array.isArray(snap.pages)?snap.pages:[];
+    const meetings=Array.isArray(snap.meetings)?snap.meetings:[];
+    const boardPageIds=new Set((snap.boardColumns||[]).map(x=>String(x.boardId||x.pageId||'')));
+    const docs=pages.filter(p=>!boardPageIds.has(String(p.id))&&!isTrash(p));
+    meetings.forEach(m=>{if(!docs.some(p=>String(p.id)===String(m.pageId||m.id)))docs.push({id:m.pageId||m.id,title:m.title||'Reunión',_meeting:m})});
+    state.pages=docs.sort((a,b)=>String(b.updatedAt||b.createdAt||'').localeCompare(String(a.updatedAt||a.createdAt||'')));
+  }catch{state.workspace=null;state.pages=[]}
+}
+async function loadBoards(){
+  await loadWorkspace();
+  await api('/rest/v1/rpc/nexo_accept_my_invitations',{method:'POST',body:'{}'}).catch(()=>null);
+  const select=encodeURIComponent('id,owner_id,title,snapshot,version,updated_at,nexo_board_members!inner(role,user_id)');
+  const rows=await api(`/rest/v1/nexo_shared_boards?select=${select}&nexo_board_members.user_id=eq.${state.userId}&order=updated_at.desc`);
+  state.boards=rows.map(b=>({...b,myRole:b.nexo_board_members?.[0]?.role||'viewer'}));
+  const remembered=localStorage.getItem('nexo_board_id');
+  state.board=state.boards.find(b=>b.id===remembered)||state.boards[0]||null;
+  if(state.board){state.role=state.board.myRole;localStorage.setItem('nexo_board_id',state.board.id)}
+  render();
+}
+function render(){renderBoardList();renderBoard()}
+function renderBoardList(){
+  const host=$('#board-list');host.innerHTML='<div class="drawer-section">TABLEROS</div>';
+  state.boards.forEach(b=>{const btn=document.createElement('button');btn.className='board-item'+(state.view==='board'&&b.id===state.board?.id?' active':'');btn.innerHTML=`▦ ${escapeHtml(b.title||'Tablero')}<small>${roleName(b.myRole)}</small>`;btn.onclick=()=>{state.view='board';state.board=b;state.role=b.myRole;state.status='';localStorage.setItem('nexo_board_id',b.id);closeDrawer();render()};host.append(btn)});
+  if(state.pages.length){const label=document.createElement('div');label.className='drawer-section';label.textContent='REUNIONES Y APUNTES';host.append(label)}
+  state.pages.forEach(p=>{const btn=document.createElement('button');btn.className='board-item'+(state.view==='page'&&String(p.id)===String(state.pageId)?' active':'');btn.innerHTML=`▤ ${escapeHtml(p.title||p.name||'Página')}`;btn.onclick=()=>{state.view='page';state.pageId=p.id;closeDrawer();render()};host.append(btn)});
+}
+function roleName(role){return({owner:'Propietario',admin:'Administrador',editor:'Editor',viewer:'Sólo lectura'})[role]||role}
+function renderBoard(){
+  if(state.view==='page'){renderPage();return}
+  $('#board-title').textContent=state.board?.title||'Sin tableros compartidos';$('#role-label').textContent=state.board?roleName(state.role).toUpperCase():'';
+  $('.filters').classList.remove('hidden');$('#status-tabs').classList.remove('hidden');$('#columns').classList.remove('hidden');$('#page-view').classList.add('hidden');
+  const cards=getCards();const areas=[...new Set(cards.map(c=>normalize(c.area)).filter(Boolean))].sort();const people=[...new Set(cards.map(c=>normalize(c.responsible||c.person)).filter(Boolean))].sort();
+  fillSelect('#area-filter',areas,'Todas las áreas');fillSelect('#person-filter',people,'Todas las personas');fillData('#areas',areas);fillData('#people',people);
+  const tabs=$('#status-tabs');tabs.innerHTML='';['',...STATUSES].forEach(s=>{const b=document.createElement('button');b.textContent=s||'Todas';b.className=state.status===s?'active':'';b.onclick=()=>{state.status=s;renderBoard()};tabs.append(b)});
+  const area=$('#area-filter').value,person=$('#person-filter').value;const filtered=cards.filter(c=>(!state.status||cardStatus(c)===state.status)&&(!area||normalize(c.area)===area)&&(!person||normalize(c.responsible||c.person)===person));
+  const columns=$('#columns');columns.innerHTML='';const statuses=innerWidth<760&&state.status?[state.status]:STATUSES;
+  statuses.forEach(status=>{const list=filtered.filter(c=>cardStatus(c)===status);const columnData=(state.board?.snapshot?.boardColumns||[]).find(c=>normalize(c.name||c.title)===status);const col=document.createElement('section');col.className='column';col.dataset.status=status;col.innerHTML=`<div class="column-head"><i class="dot"></i><strong>${status}</strong><span class="count">${list.length}</span></div><div class="cards"></div>${state.role!=='viewer'&&columnData?'<button class="add-mobile-task" type="button">＋ Nueva tarea</button>':''}`;const h=col.querySelector('.cards');list.sort((a,b)=>String(b.updatedAt||b.createdAt||'').localeCompare(String(a.updatedAt||a.createdAt||''))).forEach(c=>h.append(taskCard(c)));const add=col.querySelector('.add-mobile-task');if(add)add.onclick=()=>openNewTask(columnData);columns.append(col)});
+  $('#empty').classList.toggle('hidden',!!filtered.length||!state.board);columns.classList.toggle('hidden',!state.board);
+}
+function renderPage(){
+  const page=state.pages.find(p=>String(p.id)===String(state.pageId));if(!page){state.view='board';renderBoard();return}
+  const snap=state.workspace?.snapshot||{};const blocks=(snap.blocks||[]).filter(b=>String(b.pageId||b.page_id)===String(page.id));
+  const meeting=page._meeting||(snap.meetings||[]).find(m=>String(m.pageId||m.id)===String(page.id));
+  $('#board-title').textContent=page.title||page.name||'Página';$('#role-label').textContent=meeting?'REUNIÓN':'APUNTE';
+  $('.filters').classList.add('hidden');$('#status-tabs').classList.add('hidden');$('#columns').classList.add('hidden');$('#empty').classList.add('hidden');
+  const host=$('#page-view');host.classList.remove('hidden');let html='';
+  let meetingTasks=[];
+  if(meeting){
+    const date=meeting.createdAt||meeting.startedAt||page.createdAt;html+=date?`<p class="meeting-meta">${escapeHtml(formatDateTime(date))}</p>`:'';
+    const transcript=normalize(meeting.transcript||meeting.transcription||meeting.text);if(transcript)html+=`<h3>Transcripción</h3><p class="transcript">${escapeHtml(transcript)}</p>`;
+    let raw=meeting.tasks||meeting.detectedTasks||meeting.suggestedTasks||[];
+    if(!raw.length&&meeting.tasksJson){try{raw=JSON.parse(meeting.tasksJson)||[]}catch{raw=[]}}
+    meetingTasks=raw.map((t,i)=>normalizeMeetingTask(t,i));
+    if(!meetingTasks.length)meetingTasks=blocks.filter(b=>/todo|task/i.test(normalize(b.type))).map((b,i)=>normalizeMeetingTask({title:blockText(b)},i));
+    if(meetingTasks.length)html+=meetingTaskEditor(meetingTasks);
+  }
+  blocks.sort((a,b)=>(a.position??0)-(b.position??0)).forEach(b=>{const text=blockText(b);if(!text)return;const type=normalize(b.type);if(meeting&&/todo|task/i.test(type))return;if(/heading|title/i.test(type))html+=`<h3>${escapeHtml(text)}</h3>`;else html+=`<p>${escapeHtml(text)}</p>`});
+  host.innerHTML=html||'<p class="muted">Esta página todavía no tiene contenido sincronizado.</p>';
+  if(meetingTasks.length){host.querySelector('#send-meeting-tasks').onclick=()=>sendMeetingTasks(host);}
+}
+function normalizeMeetingTask(t,i){
+  if(typeof t==='string')return{title:t,included:true};
+  return{title:t.title||t.text||t.task||`TAREA ${i+1}`,responsible:t.responsible||t.person||t.assignee||'',area:t.area||'',dueDate:isoDate(t.dueDate||t.due||t.suggestedDate),estimatedHours:t.estimatedHours??t.hours??'',included:t.selected!==false&&t.included!==false};
+}
+function meetingTaskEditor(tasks){
+  const boardOptions=state.boards.map(b=>`<option value="${escapeHtml(b.id)}"${b.id===state.board?.id?' selected':''}>${escapeHtml(b.title)}</option>`).join('');
+  return `<section class="meeting-tasks"><h3>Tareas sugeridas</h3><p class="meeting-help">Valida y edita cada sugerencia antes de enviarla.</p>${tasks.map((t,i)=>`<div class="meeting-task" data-index="${i}"><label class="include-task"><input type="checkbox" data-field="included"${t.included?' checked':''}> Incluir tarea ${i+1}</label><label>Tarea<input data-field="title" value="${escapeHtml(t.title).toUpperCase()}"></label><div class="task-fields"><label>Responsable<input data-field="responsible" value="${escapeHtml(t.responsible)}" list="people"></label><label>Área<input data-field="area" value="${escapeHtml(t.area)}" list="areas"></label><label>Fecha sugerida<input data-field="dueDate" type="date" value="${escapeHtml(t.dueDate)}"></label><label>Horas estimadas<input data-field="estimatedHours" type="number" min="0" step="0.5" value="${escapeHtml(t.estimatedHours)}"></label></div></div>`).join('')}<div class="meeting-send"><label>Tablero destino<select id="meeting-board-target">${boardOptions}</select></label><button id="send-meeting-tasks" class="primary" type="button">Enviar tareas validadas al tablero</button></div></section>`;
+}
+async function sendMeetingTasks(host){
+  const boardId=host.querySelector('#meeting-board-target').value;const board=state.boards.find(b=>b.id===boardId);if(!board)return toast('Selecciona un tablero');if(board.myRole==='viewer')return toast('No tienes permiso para editar este tablero');
+  const columns=board.snapshot?.boardColumns||[];const first=columns.find(c=>normalize(c.title||c.name)==='Sin empezar')||columns[0];if(!first)return toast('El tablero no tiene columnas');
+  const cards=board.snapshot.boardCards||(board.snapshot.boardCards=[]);let position=Math.max(0,...cards.filter(c=>String(c.columnId||c.column_id)===String(first.id)).map(c=>Number(c.position)||0))+1;let added=0;
+  host.querySelectorAll('.meeting-task').forEach(row=>{if(!row.querySelector('[data-field="included"]').checked)return;const value=f=>normalize(row.querySelector(`[data-field="${f}"]`).value);const title=value('title');if(!title)return;cards.push({id:crypto.randomUUID(),pageId:board.snapshot.rootPageId||first.pageId||null,columnId:first.id,title:title.toUpperCase(),responsible:value('responsible'),area:value('area'),startDate:'',dueDate:value('dueDate')||'',location:'',details:'',comments:'',estimatedHours:Number(value('estimatedHours'))||0,position:position++,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});added++});
+  if(!added)return toast('Selecciona al menos una tarea');
+  const next=board.version+1;const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${board.id}&version=eq.${board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});
+  if(!result.length)throw new Error('El tablero cambió en otro dispositivo. Sincroniza e inténtalo otra vez.');board.version=next;board.updated_at=result[0].updated_at;toast(`${added} tarea${added===1?'':'s'} enviada${added===1?'':'s'} al tablero`);
+}
+function blockText(b){const v=b.text??b.content??b.value??b.title;if(typeof v==='string')return v;if(Array.isArray(v))return v.map(x=>typeof x==='string'?x:(x.plain_text||x.text||'')).join('');if(v&&typeof v==='object')return v.text||v.value||v.plain_text||'';return''}
+function isTrash(p){return !!(p.trashed||p.deletedAt||p.inTrash)}
+function formatDateTime(v){try{return new Intl.DateTimeFormat('es-BO',{dateStyle:'medium',timeStyle:'short'}).format(new Date(v))}catch{return String(v||'')}}
+function taskCard(card){const b=document.createElement('button');b.className='task-card';const person=normalize(card.responsible||card.person),area=normalize(card.area),hours=card.estimatedHours??card.hours;const due=normalize(card.dueDate||card.due);b.innerHTML=`<h4>${escapeHtml(card.title||'SIN TÍTULO')}</h4><div class="meta">${area?`<span class="chip">${escapeHtml(area)}</span>`:''}${person?`<span class="chip person">${escapeHtml(person)}</span>`:''}${hours?`<span class="chip person">${escapeHtml(hours)} h</span>`:''}</div>${due?`<p class="due">Fecha límite · ${formatDate(due)}</p>`:''}`;b.onclick=()=>openTask(card);return b}
+function fillSelect(sel,values,label){const e=$(sel),v=e.value;e.innerHTML=`<option value="">${label}</option>`+values.map(x=>`<option>${escapeHtml(x)}</option>`).join('');e.value=values.includes(v)?v:''}
+function fillData(sel,values){$(sel).innerHTML=values.map(x=>`<option value="${escapeHtml(x)}">`).join('')}
+function openTask(card){state.newCard=false;populateTaskDialog(card)}
+function openNewTask(column){const now=new Date().toISOString();const card={id:crypto.randomUUID(),pageId:state.board.snapshot.rootPageId,columnId:column.id,title:'',position:0,responsible:'',area:'',startDate:'',dueDate:'',location:'',details:'',comments:'',estimatedHours:0,createdAt:now,updatedAt:now};state.newCard=true;populateTaskDialog(card)}
+function populateTaskDialog(card){state.card=card;$('#task-dialog-title').textContent=state.newCard?'Nueva tarea':(card.title||'Tarea');$('#task-title').value=card.title||'';$('#task-area').value=card.area||'';$('#task-person').value=card.responsible||card.person||'';$('#task-hours').value=card.estimatedHours??card.hours??'';$('#task-start').value=isoDate(card.startDate||card.start);$('#task-due').value=isoDate(card.dueDate||card.due);$('#task-location').value=card.location||'';$('#task-details').value=card.details||card.description||'';$('#task-comments').value=card.comments||'';const columns=state.board?.snapshot?.boardColumns||[];$('#task-status').innerHTML=columns.map(c=>`<option value="${escapeHtml(c.id)}"${String(card.columnId)===String(c.id)?' selected':''}>${escapeHtml(c.name||c.title)}</option>`).join('');$('#save-task').classList.toggle('hidden',state.role==='viewer');$('#delete-task').classList.toggle('hidden',state.role==='viewer'||state.newCard);['#task-title','#task-area','#task-person','#task-hours','#task-start','#task-due','#task-location','#task-details','#task-comments','#task-status'].forEach(s=>$(s).disabled=state.role==='viewer');$('#task-dialog').showModal()}
+async function saveTask(){if(state.role==='viewer')return;const c=state.card;c.title=normalize($('#task-title').value).toUpperCase();if(!c.title)throw new Error('Escribe el nombre de la tarea');c.columnId=$('#task-status').value;c.area=normalize($('#task-area').value);c.responsible=normalize($('#task-person').value);c.estimatedHours=Number($('#task-hours').value)||0;c.startDate=$('#task-start').value||'';c.dueDate=$('#task-due').value||'';c.location=normalize($('#task-location').value);c.details=normalize($('#task-details').value);c.comments=normalize($('#task-comments').value);c.updatedAt=new Date().toISOString();const cards=state.board.snapshot.boardCards||(state.board.snapshot.boardCards=[]);if(state.newCard){c.position=cards.filter(x=>String(x.columnId)===String(c.columnId)).length;cards.unshift(c)}const next=state.board.version+1;try{const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${state.board.id}&version=eq.${state.board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:state.board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});if(!result.length)throw new Error('El tablero cambió en otro dispositivo. Sincroniza e inténtalo otra vez.');state.board.version=next;state.board.updated_at=result[0].updated_at;$('#task-dialog').close();state.newCard=false;render();toast('Tarea guardada')}catch(e){if(state.newCard){const i=cards.indexOf(c);if(i>=0)cards.splice(i,1)}throw e}}
+async function deleteCurrentTask(){if(state.role==='viewer'||state.newCard)return;if(!confirm(`¿Eliminar definitivamente la tarea “${state.card.title}”?`))return;const cards=state.board.snapshot.boardCards;const index=cards.findIndex(c=>c.id===state.card.id);if(index<0)return;const removed=cards.splice(index,1)[0];const next=state.board.version+1;try{const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${state.board.id}&version=eq.${state.board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:state.board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});if(!result.length)throw new Error('El tablero cambió. Sincroniza e inténtalo otra vez.');state.board.version=next;$('#task-dialog').close();render();toast('Tarea eliminada')}catch(e){cards.splice(index,0,removed);throw e}}
+function escapeHtml(s){return String(s).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
+function isoDate(v){const m=String(v||'').match(/\d{4}-\d{2}-\d{2}/);return m?m[0]:''}
+function formatDate(v){const d=isoDate(v);if(!d)return v;const [y,m,day]=d.split('-');return `${day}/${m}/${y}`}
+function openDrawer(){$('#drawer').classList.add('open');$('#scrim').classList.add('open')}
+function closeDrawer(){$('#drawer').classList.remove('open');$('#scrim').classList.remove('open')}
+
+$('#login-form').onsubmit=async e=>{e.preventDefault();$('#login-error').textContent='';try{await signIn($('#email').value,$('#password').value);await start()}catch(err){$('#login-error').textContent=err.message}};
+$('#logout').onclick=logout;$('#menu-btn').onclick=openDrawer;$('#close-drawer').onclick=closeDrawer;$('#scrim').onclick=closeDrawer;$('#sync-btn').onclick=async()=>{try{await loadBoards();toast('Sincronizado')}catch(e){toast(e.message)}};
+$('#area-filter').onchange=renderBoard;$('#person-filter').onchange=renderBoard;
+$('#task-form').onsubmit=async e=>{if(e.submitter?.value==='cancel')return;e.preventDefault();try{await saveTask()}catch(err){toast(err.message)}};
+$('#delete-task').onclick=async()=>{try{await deleteCurrentTask()}catch(err){toast(err.message)}};
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();state.deferred=e;$('#install-btn').classList.remove('hidden')});$('#install-btn').onclick=async()=>{if(state.deferred){state.deferred.prompt();await state.deferred.userChoice;state.deferred=null;$('#install-btn').classList.add('hidden')}};
+async function start(){if(!state.session)return;$('#login').classList.add('hidden');$('#app').classList.remove('hidden');try{await loadBoards()}catch(e){if(/sesión/i.test(e.message))return;toast('No se pudieron cargar los tableros')}}
+if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js'));
+try{state.session=JSON.parse(localStorage.getItem('nexo_session'));state.userId=state.session&&decodeUser(state.session.access_token)}catch{}start();
+
