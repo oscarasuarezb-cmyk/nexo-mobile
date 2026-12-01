@@ -145,7 +145,9 @@ function escapeHtml(s){return String(s).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':
 function isoDate(v){const m=String(v||'').match(/\d{4}-\d{2}-\d{2}/);return m?m[0]:''}
 function formatDate(v){const d=isoDate(v);if(!d)return v;const [y,m,day]=d.split('-');return `${day}/${m}/${y}`}
 function openDrawer(){$('#drawer').classList.add('open');$('#scrim').classList.add('open')}
-function closeDrawer(){$('#drawer').classList.remove('open');$('#scrim').classList.remove('open')}\n\nfunction openAudioDb(){return new Promise((resolve,reject)=>{const req=indexedDB.open('nexo-local-audio',1);req.onupgradeneeded=()=>req.result.createObjectStore('recordings');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
+function closeDrawer(){$('#drawer').classList.remove('open');$('#scrim').classList.remove('open')}
+
+function openAudioDb(){return new Promise((resolve,reject)=>{const req=indexedDB.open('nexo-local-audio',1);req.onupgradeneeded=()=>req.result.createObjectStore('recordings');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
 async function storeLocalAudio(id,blob){const db=await openAudioDb();return new Promise((resolve,reject)=>{const tx=db.transaction('recordings','readwrite');tx.objectStore('recordings').put(blob,id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
 function formatClock(seconds){return `${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`}
 function resetMeetingDialog(){
@@ -199,7 +201,8 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void synch
 
 $('#login-form').onsubmit=async e=>{e.preventDefault();$('#login-error').textContent='';try{await signIn($('#email').value,$('#password').value);await start()}catch(err){$('#login-error').textContent=err.message}};
 $('#logout').onclick=logout;$('#menu-btn').onclick=openDrawer;$('#close-drawer').onclick=closeDrawer;$('#scrim').onclick=closeDrawer;$('#sync-btn').onclick=async()=>{try{await loadBoards();toast('Sincronizado')}catch(e){toast(e.message)}};
-$('#record-btn').onclick=openMeetingDialog;$('#start-recording').onclick=async()=>{try{await beginRecording()}catch(e){toast(e.message)}};$('#stop-recording').onclick=finishRecording;$('#transcribe-recording').onclick=async()=>{try{await transcribeMeeting()}catch(e){$('#meeting-progress').textContent=e.message}};$('#generate-meeting-tasks').onclick=async()=>{try{await generateMeetingTasks()}catch(e){$('#meeting-progress').textContent=e.message}};$('#save-meeting').onclick=async()=>{try{await saveMeeting()}catch(e){$('#meeting-progress').textContent=e.message}};$('#close-meeting').onclick=()=>{if(state.recorder?.state==='recording')finishRecording()};\n$('#area-filter').onchange=renderBoard;$('#person-filter').onchange=renderBoard;
+$('#record-btn').onclick=openMeetingDialog;$('#start-recording').onclick=async()=>{try{await beginRecording()}catch(e){toast(e.message)}};$('#stop-recording').onclick=finishRecording;$('#transcribe-recording').onclick=async()=>{try{await transcribeMeeting()}catch(e){$('#meeting-progress').textContent=e.message}};$('#generate-meeting-tasks').onclick=async()=>{try{await generateMeetingTasks()}catch(e){$('#meeting-progress').textContent=e.message}};$('#save-meeting').onclick=async()=>{try{await saveMeeting()}catch(e){$('#meeting-progress').textContent=e.message}};$('#close-meeting').onclick=()=>{if(state.recorder?.state==='recording')finishRecording()};
+$('#area-filter').onchange=renderBoard;$('#person-filter').onchange=renderBoard;
 $('#task-form').onsubmit=async e=>{if(e.submitter?.value==='cancel')return;e.preventDefault();try{await saveTask()}catch(err){toast(err.message)}};
 $('#delete-task').onclick=async()=>{try{await deleteCurrentTask()}catch(err){toast(err.message)}};
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();state.deferred=e;$('#install-btn').classList.remove('hidden')});$('#install-btn').onclick=async()=>{if(state.deferred){state.deferred.prompt();await state.deferred.userChoice;state.deferred=null;$('#install-btn').classList.add('hidden')}};
