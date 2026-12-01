@@ -3,7 +3,7 @@ const SUPABASE_KEY='sb_publishable_LoWPZM4YPtteZhmkKzvXYg_c4GQDc9H';
 const STATUSES=['Sin empezar','En curso','Lista','Archivada'];
 const AUTO_SYNC_MS=5000;
 const $=s=>document.querySelector(s);
-const state={session:null,userId:null,boards:[],board:null,workspace:null,pages:[],view:'board',pageId:null,role:'viewer',status:'',card:null,newCard:false,deferred:null,saving:false};
+const state={session:null,userId:null,boards:[],board:null,workspace:null,pages:[],view:'board',pageId:null,role:'viewer',status:'',card:null,newCard:false,deferred:null,saving:false,recorder:null,recordStream:null,recordChunks:[],recordBlob:null,recordStarted:0,recordTimer:null,meetingTasks:[]};
 
 function toast(message){const e=$('#toast');e.textContent=message;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),2600)}
 function normalize(v){return String(v??'').trim()}
@@ -37,6 +37,13 @@ async function loadWorkspace(){
     meetings.forEach(m=>{if(!docs.some(p=>String(p.id)===String(m.pageId||m.id)))docs.push({id:m.pageId||m.id,title:m.title||'Reunión',_meeting:m})});
     state.pages=docs.sort((a,b)=>String(b.updatedAt||b.createdAt||'').localeCompare(String(a.updatedAt||a.createdAt||'')));
   }catch{state.workspace=null;state.pages=[]}
+}
+async function saveWorkspaceSnapshot(){
+  if(!state.workspace)throw new Error('No se encontró el espacio sincronizado');
+  const next=Number(state.workspace.version||0)+1;
+  const result=await api(`/rest/v1/nexo_workspaces?user_id=eq.${state.userId}&version=eq.${state.workspace.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:state.workspace.snapshot,version:next,updated_at:new Date().toISOString()})});
+  if(!result?.length)throw new Error('El espacio cambió en otro dispositivo. Sincroniza e inténtalo otra vez.');
+  state.workspace.version=next;state.workspace.updated_at=result[0].updated_at;
 }
 async function loadBoards(){
   await loadWorkspace();
@@ -138,7 +145,44 @@ function escapeHtml(s){return String(s).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':
 function isoDate(v){const m=String(v||'').match(/\d{4}-\d{2}-\d{2}/);return m?m[0]:''}
 function formatDate(v){const d=isoDate(v);if(!d)return v;const [y,m,day]=d.split('-');return `${day}/${m}/${y}`}
 function openDrawer(){$('#drawer').classList.add('open');$('#scrim').classList.add('open')}
-function closeDrawer(){$('#drawer').classList.remove('open');$('#scrim').classList.remove('open')}
+function closeDrawer(){$('#drawer').classList.remove('open');$('#scrim').classList.remove('open')}\n\nfunction openAudioDb(){return new Promise((resolve,reject)=>{const req=indexedDB.open('nexo-local-audio',1);req.onupgradeneeded=()=>req.result.createObjectStore('recordings');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
+async function storeLocalAudio(id,blob){const db=await openAudioDb();return new Promise((resolve,reject)=>{const tx=db.transaction('recordings','readwrite');tx.objectStore('recordings').put(blob,id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
+function formatClock(seconds){return `${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`}
+function resetMeetingDialog(){
+  clearInterval(state.recordTimer);state.recordTimer=null;state.recordChunks=[];state.recordBlob=null;state.meetingTasks=[];state.recordStarted=0;
+  $('#record-time').textContent='00:00';$('#record-dot').classList.remove('active');$('#start-recording').classList.remove('hidden');$('#stop-recording').classList.add('hidden');$('#meeting-audio').classList.add('hidden');$('#meeting-audio').removeAttribute('src');$('#meeting-result').classList.add('hidden');$('#meeting-progress').textContent='';$('#meeting-transcript').value='';$('#live-meeting-tasks').innerHTML='';
+}
+function openMeetingDialog(){resetMeetingDialog();$('#meeting-dialog').showModal()}
+async function beginRecording(){
+  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw new Error('Este dispositivo no permite grabar desde el navegador');
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});state.recordStream=stream;
+  const preferred=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t));state.recorder=new MediaRecorder(stream,preferred?{mimeType:preferred}:undefined);state.recordChunks=[];
+  state.recorder.ondataavailable=e=>{if(e.data?.size)state.recordChunks.push(e.data)};
+  state.recorder.onstop=async()=>{state.recordBlob=new Blob(state.recordChunks,{type:state.recorder.mimeType||'audio/webm'});stream.getTracks().forEach(t=>t.stop());state.recordStream=null;const audio=$('#meeting-audio');audio.src=URL.createObjectURL(state.recordBlob);audio.classList.remove('hidden');$('#meeting-result').classList.remove('hidden');$('#meeting-progress').textContent='Grabación guardada localmente. Ya puedes escucharla o transcribirla.'};
+  state.recorder.start(1000);state.recordStarted=Date.now();$('#record-dot').classList.add('active');$('#start-recording').classList.add('hidden');$('#stop-recording').classList.remove('hidden');state.recordTimer=setInterval(()=>$('#record-time').textContent=formatClock(Math.floor((Date.now()-state.recordStarted)/1000)),1000);
+}
+function finishRecording(){if(state.recorder?.state==='recording')state.recorder.stop();clearInterval(state.recordTimer);state.recordTimer=null;$('#record-dot').classList.remove('active');$('#stop-recording').classList.add('hidden')}
+async function callNexoAi(action,body,isForm=false){
+  const headers={apikey:SUPABASE_KEY,Authorization:`Bearer ${state.session.access_token}`};if(!isForm)headers['Content-Type']='application/json';
+  const res=await fetch(`${SUPABASE_URL}/functions/v1/nexo-ai?action=${action}`,{method:'POST',headers,body:isForm?body:JSON.stringify(body)});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.error||'No se pudo procesar la reunión');return data;
+}
+async function transcribeMeeting(){
+  if(!state.recordBlob)throw new Error('Primero graba una reunión');const fd=new FormData();const ext=state.recordBlob.type.includes('mp4')?'m4a':'webm';fd.append('audio',state.recordBlob,`reunion.${ext}`);$('#meeting-progress').textContent='Transcribiendo el audio con OpenAI…';$('#transcribe-recording').disabled=true;
+  try{const data=await callNexoAi('transcribe',fd,true);$('#meeting-transcript').value=data.text||'';$('#meeting-progress').textContent='Transcripción completada. Puedes corregirla antes de generar tareas.'}finally{$('#transcribe-recording').disabled=false}
+}
+function renderGeneratedTasks(){
+  const host=$('#live-meeting-tasks');if(!state.meetingTasks.length){host.innerHTML='<p class="muted">No se detectaron compromisos claros.</p>';return}
+  host.innerHTML='<h3>Tareas sugeridas</h3><p class="meeting-help">Valida y edita cada sugerencia antes de guardar.</p>'+state.meetingTasks.map((t,i)=>`<div class="meeting-task-preview" data-i="${i}"><label class="include-task"><input data-f="selected" type="checkbox"${t.selected!==false?' checked':''}> Incluir tarea ${i+1}</label><label>Tarea<input data-f="title" value="${escapeHtml(t.title).toUpperCase()}"></label><div class="task-fields"><label>Responsable<input data-f="responsible" value="${escapeHtml(t.responsible||'')}" list="people"></label><label>Área<input data-f="area" value="${escapeHtml(t.area||'')}" list="areas"></label><label>Fecha sugerida<input data-f="dueDate" type="date" value="${escapeHtml(t.dueDate||'')}"></label><label>Horas estimadas<input data-f="estimatedHours" type="number" min="0" step="0.5" value="${escapeHtml(t.estimatedHours||'')}"></label></div></div>`).join('')
+}
+function collectGeneratedTasks(){return [...document.querySelectorAll('.meeting-task-preview')].map(row=>{const value=f=>normalize(row.querySelector(`[data-f="${f}"]`).value);return{title:value('title').toUpperCase(),responsible:value('responsible'),area:value('area'),dueDate:value('dueDate'),estimatedHours:Number(value('estimatedHours'))||0,selected:row.querySelector('[data-f="selected"]').checked}}).filter(t=>t.title)}
+async function generateMeetingTasks(){
+  const transcript=normalize($('#meeting-transcript').value);if(!transcript)throw new Error('Primero transcribe el audio o escribe la transcripción');$('#meeting-progress').textContent='Analizando compromisos y responsables…';$('#generate-meeting-tasks').disabled=true;
+  try{const data=await callNexoAi('tasks',{transcript,meetingDate:new Date().toISOString().slice(0,10)});state.meetingTasks=data.tasks||[];renderGeneratedTasks();$('#meeting-progress').textContent='Tareas sugeridas listas para validar.'}finally{$('#generate-meeting-tasks').disabled=false}
+}
+async function saveMeeting(){
+  if(!state.workspace)throw new Error('Sincroniza el espacio antes de guardar');const id=crypto.randomUUID(),now=new Date().toISOString(),transcript=$('#meeting-transcript').value.trim(),tasks=collectGeneratedTasks();const title=`Reunión ${new Intl.DateTimeFormat('es-BO',{dateStyle:'short',timeStyle:'medium'}).format(new Date())}`;
+  if(state.recordBlob)await storeLocalAudio(id,state.recordBlob);const snap=state.workspace.snapshot||(state.workspace.snapshot={});(snap.meetings||(snap.meetings=[])).push({id,pageId:id,title,createdAt:now,startedAt:now,transcript,tasks,tasksJson:JSON.stringify(tasks),audioLocalOnly:true,filePath:''});(snap.pages||(snap.pages=[])).push({id,title,createdAt:now,updatedAt:now,type:'meeting'});await saveWorkspaceSnapshot();$('#meeting-dialog').close();resetMeetingDialog();await loadBoards();toast('Reunión guardada y sincronizada')
+}
 
 let automaticSyncTimer;
 async function synchronizeAutomatically(){
@@ -155,7 +199,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void synch
 
 $('#login-form').onsubmit=async e=>{e.preventDefault();$('#login-error').textContent='';try{await signIn($('#email').value,$('#password').value);await start()}catch(err){$('#login-error').textContent=err.message}};
 $('#logout').onclick=logout;$('#menu-btn').onclick=openDrawer;$('#close-drawer').onclick=closeDrawer;$('#scrim').onclick=closeDrawer;$('#sync-btn').onclick=async()=>{try{await loadBoards();toast('Sincronizado')}catch(e){toast(e.message)}};
-$('#area-filter').onchange=renderBoard;$('#person-filter').onchange=renderBoard;
+$('#record-btn').onclick=openMeetingDialog;$('#start-recording').onclick=async()=>{try{await beginRecording()}catch(e){toast(e.message)}};$('#stop-recording').onclick=finishRecording;$('#transcribe-recording').onclick=async()=>{try{await transcribeMeeting()}catch(e){$('#meeting-progress').textContent=e.message}};$('#generate-meeting-tasks').onclick=async()=>{try{await generateMeetingTasks()}catch(e){$('#meeting-progress').textContent=e.message}};$('#save-meeting').onclick=async()=>{try{await saveMeeting()}catch(e){$('#meeting-progress').textContent=e.message}};$('#close-meeting').onclick=()=>{if(state.recorder?.state==='recording')finishRecording()};\n$('#area-filter').onchange=renderBoard;$('#person-filter').onchange=renderBoard;
 $('#task-form').onsubmit=async e=>{if(e.submitter?.value==='cancel')return;e.preventDefault();try{await saveTask()}catch(err){toast(err.message)}};
 $('#delete-task').onclick=async()=>{try{await deleteCurrentTask()}catch(err){toast(err.message)}};
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();state.deferred=e;$('#install-btn').classList.remove('hidden')});$('#install-btn').onclick=async()=>{if(state.deferred){state.deferred.prompt();await state.deferred.userChoice;state.deferred=null;$('#install-btn').classList.add('hidden')}};
