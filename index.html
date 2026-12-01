@@ -32,7 +32,7 @@
     <header class="topbar">
       <button id="menu-btn" class="icon-btn" aria-label="Abrir tableros">☰</button>
       <div><span class="logo">N</span><strong>NEXO</strong></div>
-      <button id="sync-btn" class="icon-btn" aria-label="Sincronizar">↻</button>
+      <div class="top-actions"><button id="record-btn" class="record-btn" type="button">● Grabar reunión</button><button id="sync-btn" class="icon-btn" aria-label="Sincronizar">↻</button></div>
     </header>
 
     <aside id="drawer" class="drawer">
@@ -74,6 +74,22 @@
       <label>Detalle<textarea id="task-details" rows="4"></textarea></label>
       <label>Comentarios<textarea id="task-comments" rows="3"></textarea></label>
       <div class="actions"><button id="delete-task" type="button" class="secondary danger">Eliminar</button><span class="action-spacer"></span><button value="cancel" class="secondary">Cancelar</button><button id="save-task" value="default" class="primary">Guardar cambios</button></div>
+    </form>
+  </dialog>
+  <dialog id="meeting-dialog">
+    <form id="meeting-form" method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow">REUNIÓN</p><h3>Grabación de reunión</h3></div><button id="close-meeting" value="cancel" class="icon-btn">×</button></div>
+      <p class="meeting-privacy">El audio se guarda únicamente en este dispositivo. Sólo la transcripción, las notas y las tareas se sincronizan.</p>
+      <div class="record-clock"><span id="record-dot">●</span><strong id="record-time">00:00</strong></div>
+      <div class="record-actions"><button id="start-recording" type="button" class="primary">● Iniciar grabación</button><button id="stop-recording" type="button" class="primary danger-bg hidden">■ Detener y guardar</button></div>
+      <audio id="meeting-audio" class="hidden" controls></audio>
+      <p id="meeting-progress" class="meeting-progress"></p>
+      <div id="meeting-result" class="hidden">
+        <div class="record-actions"><button id="transcribe-recording" type="button" class="secondary">Transcribir audio</button><button id="generate-meeting-tasks" type="button" class="secondary">Generar lista de tareas</button></div>
+        <label>Transcripción<textarea id="meeting-transcript" rows="8" placeholder="Aquí aparecerá la transcripción editable"></textarea></label>
+        <div id="live-meeting-tasks"></div>
+        <button id="save-meeting" type="button" class="primary">Guardar reunión y sincronizar</button>
+      </div>
     </form>
   </dialog>
   <datalist id="areas"></datalist><datalist id="people"></datalist>
