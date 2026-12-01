@@ -1,6 +1,7 @@
 const SUPABASE_URL='https://ejixleqymofmjkhitkfq.supabase.co';
 const SUPABASE_KEY='sb_publishable_LoWPZM4YPtteZhmkKzvXYg_c4GQDc9H';
 const STATUSES=['Sin empezar','En curso','Lista','Archivada'];
+const AUTO_SYNC_MS=5000;
 const $=s=>document.querySelector(s);
 const state={session:null,userId:null,boards:[],board:null,workspace:null,pages:[],view:'board',pageId:null,role:'viewer',status:'',card:null,newCard:false,deferred:null,saving:false};
 
@@ -138,13 +139,26 @@ function formatDate(v){const d=isoDate(v);if(!d)return v;const [y,m,day]=d.split
 function openDrawer(){$('#drawer').classList.add('open');$('#scrim').classList.add('open')}
 function closeDrawer(){$('#drawer').classList.remove('open');$('#scrim').classList.remove('open')}
 
+let automaticSyncTimer;
+async function synchronizeAutomatically(){
+  const editing=$('#task-dialog')?.open||state.saving||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName);
+  if(!state.session||document.hidden||editing)return;
+  try{await loadBoards()}catch{}
+}
+function startAutomaticSync(){
+  if(automaticSyncTimer)clearInterval(automaticSyncTimer);
+  automaticSyncTimer=setInterval(synchronizeAutomatically,AUTO_SYNC_MS);
+}
+window.addEventListener('focus',synchronizeAutomatically);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void synchronizeAutomatically()});
+
 $('#login-form').onsubmit=async e=>{e.preventDefault();$('#login-error').textContent='';try{await signIn($('#email').value,$('#password').value);await start()}catch(err){$('#login-error').textContent=err.message}};
 $('#logout').onclick=logout;$('#menu-btn').onclick=openDrawer;$('#close-drawer').onclick=closeDrawer;$('#scrim').onclick=closeDrawer;$('#sync-btn').onclick=async()=>{try{await loadBoards();toast('Sincronizado')}catch(e){toast(e.message)}};
 $('#area-filter').onchange=renderBoard;$('#person-filter').onchange=renderBoard;
 $('#task-form').onsubmit=async e=>{if(e.submitter?.value==='cancel')return;e.preventDefault();try{await saveTask()}catch(err){toast(err.message)}};
 $('#delete-task').onclick=async()=>{try{await deleteCurrentTask()}catch(err){toast(err.message)}};
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();state.deferred=e;$('#install-btn').classList.remove('hidden')});$('#install-btn').onclick=async()=>{if(state.deferred){state.deferred.prompt();await state.deferred.userChoice;state.deferred=null;$('#install-btn').classList.add('hidden')}};
-async function start(){if(!state.session)return;$('#login').classList.add('hidden');$('#app').classList.remove('hidden');try{await loadBoards()}catch(e){if(/sesión/i.test(e.message))return;toast('No se pudieron cargar los tableros')}}
+async function start(){if(!state.session)return;$('#login').classList.add('hidden');$('#app').classList.remove('hidden');try{await loadBoards();startAutomaticSync()}catch(e){if(/sesión/i.test(e.message))return;toast('No se pudieron cargar los tableros')}}
 if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js'));
 try{state.session=JSON.parse(localStorage.getItem('nexo_session'));state.userId=state.session&&decodeUser(state.session.access_token)}catch{}start();
 
