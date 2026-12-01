@@ -62,7 +62,14 @@ async function loadBoards(){
 function render(){renderBoardList();renderBoard()}
 function renderBoardList(){
   const host=$('#board-list');host.innerHTML='<div class="drawer-section">TABLEROS</div>';
-  state.boards.forEach(b=>{const btn=document.createElement('button');btn.className='board-item'+(state.view==='board'&&b.id===state.board?.id?' active':'');btn.innerHTML=`▦ ${escapeHtml(b.title||'Tablero')}<small>${roleName(b.myRole)}</small>`;btn.onclick=()=>{state.view='board';state.board=b;state.role=b.myRole;state.status='';localStorage.setItem('nexo_board_id',b.id);closeDrawer();render()};host.append(btn)});
+  const pages=Array.isArray(state.workspace?.snapshot?.pages)?state.workspace.snapshot.pages:[];
+  const pageById=new Map(pages.map(p=>[String(p.id),p]));
+  const boardByRoot=new Map(state.boards.map(board=>[String(board.snapshot?.rootPageId||board.snapshot?.pageId||''),board]));
+  const children=new Map();
+  const roots=[];
+  state.boards.forEach(board=>{const rootId=String(board.snapshot?.rootPageId||board.snapshot?.pageId||'');const parentId=String(pageById.get(rootId)?.parentId||'');const parentBoard=boardByRoot.get(parentId);if(parentBoard){const key=String(parentBoard.id);if(!children.has(key))children.set(key,[]);children.get(key).push(board)}else roots.push(board)});
+  const addBoard=(board,depth=0)=>{const btn=document.createElement('button');btn.className='board-item'+(depth?' child':'')+(state.view==='board'&&board.id===state.board?.id?' active':'');btn.style.setProperty('--depth',String(depth));btn.innerHTML=`▦ ${escapeHtml(board.title||'Tablero')}<small>${roleName(board.myRole)}</small>`;btn.onclick=()=>{state.view='board';state.board=board;state.role=board.myRole;state.status='';localStorage.setItem('nexo_board_id',board.id);closeDrawer();render()};host.append(btn);(children.get(String(board.id))||[]).forEach(child=>addBoard(child,depth+1))};
+  roots.forEach(board=>addBoard(board));
   if(state.pages.length){const label=document.createElement('div');label.className='drawer-section';label.textContent='REUNIONES Y APUNTES';host.append(label)}
   state.pages.forEach(p=>{const btn=document.createElement('button');btn.className='board-item'+(state.view==='page'&&String(p.id)===String(state.pageId)?' active':'');btn.innerHTML=`▤ ${escapeHtml(p.title||p.name||'Página')}`;btn.onclick=()=>{state.view='page';state.pageId=p.id;closeDrawer();render()};host.append(btn)});
 }
