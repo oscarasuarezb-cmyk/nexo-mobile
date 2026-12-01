@@ -62,12 +62,26 @@ async function loadBoards(){
 function render(){renderBoardList();renderBoard()}
 function renderBoardList(){
   const host=$('#board-list');host.innerHTML='<div class="drawer-section">TABLEROS</div>';
-  const pages=Array.isArray(state.workspace?.snapshot?.pages)?state.workspace.snapshot.pages:[];
+  const snap=state.workspace?.snapshot||{};
+  const pages=Array.isArray(snap.pages)?snap.pages:[];
+  const allCards=Array.isArray(snap.boardCards)?snap.boardCards:[];
+  const allLinks=Array.isArray(snap.boardLinks)?snap.boardLinks:[];
   const pageById=new Map(pages.map(p=>[String(p.id),p]));
+  const cardById=new Map(allCards.map(card=>[String(card.id),card]));
   const boardByRoot=new Map(state.boards.map(board=>[String(board.snapshot?.rootPageId||board.snapshot?.pageId||''),board]));
-  const children=new Map();
-  const roots=[];
-  state.boards.forEach(board=>{const rootId=String(board.snapshot?.rootPageId||board.snapshot?.pageId||'');const parentId=String(pageById.get(rootId)?.parentId||'');const parentBoard=boardByRoot.get(parentId);if(parentBoard){const key=String(parentBoard.id);if(!children.has(key))children.set(key,[]);children.get(key).push(board)}else roots.push(board)});
+  const boardById=new Map(state.boards.map(board=>[String(board.id),board]));
+  const parentFor=board=>{
+    const rootId=String(board.snapshot?.rootPageId||board.snapshot?.pageId||'');
+    let parentId=String(pageById.get(rootId)?.parentId||'');
+    if(!parentId){const ownPages=Array.isArray(board.snapshot?.pages)?board.snapshot.pages:[];parentId=String(ownPages.find(p=>String(p.id)===rootId)?.parentId||'')}
+    if(!parentId){const link=allLinks.find(x=>String(x.childPageId||x.child_page_id)===rootId);const card=link&&cardById.get(String(link.parentCardId||link.parent_card_id));parentId=String(card?.pageId||card?.page_id||'')}
+    let parent=boardByRoot.get(parentId);
+    if(!parent){for(const candidate of state.boards){if(candidate.id===board.id)continue;const links=Array.isArray(candidate.snapshot?.boardLinks)?candidate.snapshot.boardLinks:[];if(links.some(x=>String(x.childPageId||x.child_page_id)===rootId)){parent=candidate;break}const cards=Array.isArray(candidate.snapshot?.boardCards)?candidate.snapshot.boardCards:[];if(cards.some(card=>String(card.childPageId||card.child_page_id||'')===rootId||String(card.linkedBoardId||card.linked_board_id||'')===String(board.id))){parent=candidate;break}}}
+    const explicit=board.snapshot?.parentBoardId||board.snapshot?.parent_board_id;if(!parent&&explicit)parent=boardById.get(String(explicit));
+    return parent;
+  };
+  const children=new Map(),roots=[];
+  state.boards.forEach(board=>{const parent=parentFor(board);if(parent){const key=String(parent.id);if(!children.has(key))children.set(key,[]);children.get(key).push(board)}else roots.push(board)});
   const addBoard=(board,depth=0)=>{const btn=document.createElement('button');btn.className='board-item'+(depth?' child':'')+(state.view==='board'&&board.id===state.board?.id?' active':'');btn.style.setProperty('--depth',String(depth));btn.innerHTML=`▦ ${escapeHtml(board.title||'Tablero')}<small>${roleName(board.myRole)}</small>`;btn.onclick=()=>{state.view='board';state.board=board;state.role=board.myRole;state.status='';localStorage.setItem('nexo_board_id',board.id);closeDrawer();render()};host.append(btn);(children.get(String(board.id))||[]).forEach(child=>addBoard(child,depth+1))};
   roots.forEach(board=>addBoard(board));
   if(state.pages.length){const label=document.createElement('div');label.className='drawer-section';label.textContent='REUNIONES Y APUNTES';host.append(label)}
