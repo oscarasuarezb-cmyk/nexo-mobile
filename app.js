@@ -50,7 +50,10 @@ async function loadBoards(){
   await api('/rest/v1/rpc/nexo_accept_my_invitations',{method:'POST',body:'{}'}).catch(()=>null);
   const select=encodeURIComponent('id,owner_id,title,snapshot,version,updated_at,nexo_board_members!inner(role,user_id)');
   const rows=await api(`/rest/v1/nexo_shared_boards?select=${select}&nexo_board_members.user_id=eq.${state.userId}&order=updated_at.desc`);
-  state.boards=rows.map(b=>{const seen=new Set();const cards=Array.isArray(b.snapshot?.boardCards)?b.snapshot.boardCards:[];b.snapshot.boardCards=cards.filter(card=>{const id=String(card.id||'');if(!id||seen.has(id))return false;seen.add(id);return true});return{...b,myRole:b.nexo_board_members?.[0]?.role||'viewer'}});
+  const mappedBoards=rows.map(b=>{const seen=new Set();const cards=Array.isArray(b.snapshot?.boardCards)?b.snapshot.boardCards:[];b.snapshot.boardCards=cards.filter(card=>{const id=String(card.id||'');if(!id||seen.has(id))return false;seen.add(id);return true});return{...b,myRole:b.nexo_board_members?.[0]?.role||'viewer'}});
+  const workspacePages=Array.isArray(state.workspace?.snapshot?.pages)?state.workspace.snapshot.pages:[];
+  const activePageIds=new Set(workspacePages.filter(p=>!isTrash(p)).map(p=>String(p.id)));
+  state.boards=mappedBoards.filter(b=>{if(String(b.owner_id)!==String(state.userId)||!state.workspace||!activePageIds.size)return true;const rootId=b.snapshot?.rootPageId||b.snapshot?.pageId;return !rootId||activePageIds.has(String(rootId))});
   const remembered=localStorage.getItem('nexo_board_id');
   state.board=state.boards.find(b=>b.id===remembered)||state.boards[0]||null;
   if(state.board){state.role=state.board.myRole;localStorage.setItem('nexo_board_id',state.board.id)}
