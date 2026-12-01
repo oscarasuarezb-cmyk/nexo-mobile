@@ -2,7 +2,7 @@ const SUPABASE_URL='https://ejixleqymofmjkhitkfq.supabase.co';
 const SUPABASE_KEY='sb_publishable_LoWPZM4YPtteZhmkKzvXYg_c4GQDc9H';
 const STATUSES=['Sin empezar','En curso','Lista','Archivada'];
 const $=s=>document.querySelector(s);
-const state={session:null,userId:null,boards:[],board:null,workspace:null,pages:[],view:'board',pageId:null,role:'viewer',status:'',card:null,newCard:false,deferred:null};
+const state={session:null,userId:null,boards:[],board:null,workspace:null,pages:[],view:'board',pageId:null,role:'viewer',status:'',card:null,newCard:false,deferred:null,saving:false};
 
 function toast(message){const e=$('#toast');e.textContent=message;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),2600)}
 function normalize(v){return String(v??'').trim()}
@@ -42,39 +42,11 @@ async function loadBoards(){
   await api('/rest/v1/rpc/nexo_accept_my_invitations',{method:'POST',body:'{}'}).catch(()=>null);
   const select=encodeURIComponent('id,owner_id,title,snapshot,version,updated_at,nexo_board_members!inner(role,user_id)');
   const rows=await api(`/rest/v1/nexo_shared_boards?select=${select}&nexo_board_members.user_id=eq.${state.userId}&order=updated_at.desc`);
-  state.boards=rows.map(b=>({...b,myRole:b.nexo_board_members?.[0]?.role||'viewer'}));
+  state.boards=rows.map(b=>{const seen=new Set();const cards=Array.isArray(b.snapshot?.boardCards)?b.snapshot.boardCards:[];b.snapshot.boardCards=cards.filter(card=>{const id=String(card.id||'');if(!id||seen.has(id))return false;seen.add(id);return true});return{...b,myRole:b.nexo_board_members?.[0]?.role||'viewer'}});
   const remembered=localStorage.getItem('nexo_board_id');
   state.board=state.boards.find(b=>b.id===remembered)||state.boards[0]||null;
   if(state.board){state.role=state.board.myRole;localStorage.setItem('nexo_board_id',state.board.id)}
   render();
-}
-async function mirrorBoardToWorkspace(board){
-  if(!state.workspace?.snapshot||String(board.owner_id)!==String(state.userId))return true;
-  for(let attempt=0;attempt<2;attempt++){
-    const workspaceSnapshot=structuredClone(state.workspace.snapshot||{});
-    const boardColumns=board.snapshot?.boardColumns||[];
-    const columnIds=new Set(boardColumns.map(c=>String(c.id)));
-    const workspaceCards=Array.isArray(workspaceSnapshot.boardCards)?workspaceSnapshot.boardCards:[];
-    const boardCards=Array.isArray(board.snapshot?.boardCards)?board.snapshot.boardCards:[];
-    workspaceSnapshot.boardCards=[
-      ...workspaceCards.filter(c=>!columnIds.has(String(c.columnId||c.column_id||''))),
-      ...structuredClone(boardCards)
-    ];
-    const currentVersion=Number(state.workspace.version)||0;
-    const result=await api(`/rest/v1/nexo_workspaces?user_id=eq.${state.userId}&version=eq.${currentVersion}&select=version,updated_at,snapshot`,{
-      method:'PATCH',
-      headers:{Prefer:'return=representation'},
-      body:JSON.stringify({snapshot:workspaceSnapshot,version:currentVersion+1,updated_at:new Date().toISOString()})
-    });
-    if(result.length){
-      state.workspace={...state.workspace,...result[0],snapshot:workspaceSnapshot,version:currentVersion+1};
-      return true;
-    }
-    const latest=await api(`/rest/v1/nexo_workspaces?select=snapshot,version,updated_at&user_id=eq.${state.userId}&limit=1`);
-    if(!latest.length)return false;
-    state.workspace=latest[0];
-  }
-  return false;
 }
 function render(){renderBoardList();renderBoard()}
 function renderBoardList(){
@@ -132,7 +104,7 @@ async function sendMeetingTasks(host){
   host.querySelectorAll('.meeting-task').forEach(row=>{if(!row.querySelector('[data-field="included"]').checked)return;const value=f=>normalize(row.querySelector(`[data-field="${f}"]`).value);const title=value('title');if(!title)return;cards.push({id:crypto.randomUUID(),pageId:board.snapshot.rootPageId||first.pageId||null,columnId:first.id,title:title.toUpperCase(),responsible:value('responsible'),area:value('area'),startDate:'',dueDate:value('dueDate')||'',location:'',details:'',comments:'',estimatedHours:Number(value('estimatedHours'))||0,position:position++,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});added++});
   if(!added)return toast('Selecciona al menos una tarea');
   const next=board.version+1;const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${board.id}&version=eq.${board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});
-  if(!result.length)throw new Error('El tablero cambió en otro dispositivo. Sincroniza e inténtalo otra vez.');board.version=next;board.updated_at=result[0].updated_at;const mirrored=await mirrorBoardToWorkspace(board);toast(mirrored?`${added} tarea${added===1?'':'s'} enviada${added===1?'':'s'} al tablero`:'Tareas guardadas; sincronización con escritorio pendiente');
+  if(!result.length)throw new Error('El tablero cambió en otro dispositivo. Sincroniza e inténtalo otra vez.');board.version=next;board.updated_at=result[0].updated_at;toast(`${added} tarea${added===1?'':'s'} enviada${added===1?'':'s'} al tablero`);
 }
 function blockText(b){const v=b.text??b.content??b.value??b.title;if(typeof v==='string')return v;if(Array.isArray(v))return v.map(x=>typeof x==='string'?x:(x.plain_text||x.text||'')).join('');if(v&&typeof v==='object')return v.text||v.value||v.plain_text||'';return''}
 function isTrash(p){return !!(p.trashed||p.deletedAt||p.inTrash)}
@@ -143,8 +115,22 @@ function fillData(sel,values){$(sel).innerHTML=values.map(x=>`<option value="${e
 function openTask(card){state.newCard=false;populateTaskDialog(card)}
 function openNewTask(column){const now=new Date().toISOString();const card={id:crypto.randomUUID(),pageId:state.board.snapshot.rootPageId,columnId:column.id,title:'',position:0,responsible:'',area:'',startDate:'',dueDate:'',location:'',details:'',comments:'',estimatedHours:0,createdAt:now,updatedAt:now};state.newCard=true;populateTaskDialog(card)}
 function populateTaskDialog(card){state.card=card;$('#task-dialog-title').textContent=state.newCard?'Nueva tarea':(card.title||'Tarea');$('#task-title').value=card.title||'';$('#task-area').value=card.area||'';$('#task-person').value=card.responsible||card.person||'';$('#task-hours').value=card.estimatedHours??card.hours??'';$('#task-start').value=isoDate(card.startDate||card.start);$('#task-due').value=isoDate(card.dueDate||card.due);$('#task-location').value=card.location||'';$('#task-details').value=card.details||card.description||'';$('#task-comments').value=card.comments||'';const columns=state.board?.snapshot?.boardColumns||[];$('#task-status').innerHTML=columns.map(c=>`<option value="${escapeHtml(c.id)}"${String(card.columnId)===String(c.id)?' selected':''}>${escapeHtml(c.name||c.title)}</option>`).join('');$('#save-task').classList.toggle('hidden',state.role==='viewer');$('#delete-task').classList.toggle('hidden',state.role==='viewer'||state.newCard);['#task-title','#task-area','#task-person','#task-hours','#task-start','#task-due','#task-location','#task-details','#task-comments','#task-status'].forEach(s=>$(s).disabled=state.role==='viewer');$('#task-dialog').showModal()}
-async function saveTask(){if(state.role==='viewer')return;const c=state.card;c.title=normalize($('#task-title').value).toUpperCase();if(!c.title)throw new Error('Escribe el nombre de la tarea');c.columnId=$('#task-status').value;c.area=normalize($('#task-area').value);c.responsible=normalize($('#task-person').value);c.estimatedHours=Number($('#task-hours').value)||0;c.startDate=$('#task-start').value||'';c.dueDate=$('#task-due').value||'';c.location=normalize($('#task-location').value);c.details=normalize($('#task-details').value);c.comments=normalize($('#task-comments').value);c.updatedAt=new Date().toISOString();const cards=state.board.snapshot.boardCards||(state.board.snapshot.boardCards=[]);if(state.newCard){c.position=cards.filter(x=>String(x.columnId)===String(c.columnId)).length;cards.unshift(c)}const next=state.board.version+1;try{const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${state.board.id}&version=eq.${state.board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:state.board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});if(!result.length)throw new Error('El tablero cambió en otro dispositivo. Sincroniza e inténtalo otra vez.');state.board.version=next;state.board.updated_at=result[0].updated_at;const mirrored=await mirrorBoardToWorkspace(state.board);$('#task-dialog').close();state.newCard=false;render();toast(mirrored?'Tarea guardada y sincronizada':'Tarea guardada; sincronización con escritorio pendiente')}catch(e){if(state.newCard){const i=cards.indexOf(c);if(i>=0)cards.splice(i,1)}throw e}}
-async function deleteCurrentTask(){if(state.role==='viewer'||state.newCard)return;if(!confirm(`¿Eliminar definitivamente la tarea “${state.card.title}”?`))return;const cards=state.board.snapshot.boardCards;const index=cards.findIndex(c=>c.id===state.card.id);if(index<0)return;const removed=cards.splice(index,1)[0];const next=state.board.version+1;try{const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${state.board.id}&version=eq.${state.board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:state.board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});if(!result.length)throw new Error('El tablero cambió. Sincroniza e inténtalo otra vez.');state.board.version=next;await mirrorBoardToWorkspace(state.board);$('#task-dialog').close();render();toast('Tarea eliminada')}catch(e){cards.splice(index,0,removed);throw e}}
+async function saveTask(){
+  if(state.role==='viewer'||state.saving)return;
+  state.saving=true;$('#save-task').disabled=true;
+  const c=state.card;const wasNew=state.newCard;const cards=state.board.snapshot.boardCards||(state.board.snapshot.boardCards=[]);let inserted=false;
+  try{
+    c.title=normalize($('#task-title').value).toUpperCase();if(!c.title)throw new Error('Escribe el nombre de la tarea');
+    c.columnId=$('#task-status').value;c.area=normalize($('#task-area').value);c.responsible=normalize($('#task-person').value);c.estimatedHours=Number($('#task-hours').value)||0;c.startDate=$('#task-start').value||'';c.dueDate=$('#task-due').value||'';c.location=normalize($('#task-location').value);c.details=normalize($('#task-details').value);c.comments=normalize($('#task-comments').value);c.updatedAt=new Date().toISOString();
+    if(wasNew&&!cards.some(x=>String(x.id)===String(c.id))){c.position=cards.filter(x=>String(x.columnId)===String(c.columnId)).length;cards.unshift(c);inserted=true}
+    const next=state.board.version+1;
+    const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${state.board.id}&version=eq.${state.board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:state.board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});
+    if(!result.length)throw new Error('El tablero cambió en otro dispositivo. Sincroniza e inténtalo otra vez.');
+    state.board.version=next;state.board.updated_at=result[0].updated_at;$('#task-dialog').close();state.newCard=false;render();toast('Tarea guardada y sincronizada');
+  }catch(e){if(wasNew&&inserted){const i=cards.indexOf(c);if(i>=0)cards.splice(i,1)}throw e}
+  finally{state.saving=false;$('#save-task').disabled=false}
+}
+async function deleteCurrentTask(){if(state.role==='viewer'||state.newCard)return;if(!confirm(`¿Eliminar definitivamente la tarea “${state.card.title}”?`))return;const cards=state.board.snapshot.boardCards;const index=cards.findIndex(c=>c.id===state.card.id);if(index<0)return;const removed=cards.splice(index,1)[0];const next=state.board.version+1;try{const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${state.board.id}&version=eq.${state.board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:state.board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});if(!result.length)throw new Error('El tablero cambió. Sincroniza e inténtalo otra vez.');state.board.version=next;$('#task-dialog').close();render();toast('Tarea eliminada')}catch(e){cards.splice(index,0,removed);throw e}}
 function escapeHtml(s){return String(s).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
 function isoDate(v){const m=String(v||'').match(/\d{4}-\d{2}-\d{2}/);return m?m[0]:''}
 function formatDate(v){const d=isoDate(v);if(!d)return v;const [y,m,day]=d.split('-');return `${day}/${m}/${y}`}
