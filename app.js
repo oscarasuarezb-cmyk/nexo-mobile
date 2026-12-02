@@ -318,5 +318,5 @@ $('#task-dialog').addEventListener('cancel',e=>{if(state.manualSaving)e.preventD
 $('#delete-task').onclick=async()=>{try{await deleteCurrentTask()}catch(err){toast(err.message)}};
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();state.deferred=e;$('#install-btn').classList.remove('hidden')});$('#install-btn').onclick=async()=>{if(state.deferred){state.deferred.prompt();await state.deferred.userChoice;state.deferred=null;$('#install-btn').classList.add('hidden')}};
 async function start(){if(!state.session)return;$('#login').classList.add('hidden');$('#app').classList.remove('hidden');try{await loadBoards()}catch(e){if(/sesión/i.test(e.message))return;toast('No se pudieron cargar los tableros')}}
-if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js?v=26').then(registration=>registration.update()));
+if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js?v=27').then(registration=>registration.update()));
 try{state.session=JSON.parse(localStorage.getItem('nexo_session'));state.userId=state.session&&decodeUser(state.session.access_token)}catch{}start();
