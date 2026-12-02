@@ -54,4 +54,49 @@ el('rem-stop').onclick=()=>{if(recorder?.state==='recording'){message('Finalizan
 const seen=new Set();
 async function checkDue(){if(polling||!state.session||document.hidden)return;polling=true;const user=state.userId;try{const data=await rows();if(!state.session||user!==state.userId)return;for(const r of data){const key=user+':'+r.id+':'+r.due_at;if(r.status==='pending'&&Date.parse(r.due_at)<=Date.now()&&!seen.has(key)){seen.add(key);toast('🔔 '+r.title)}}}catch{}finally{polling=false}}
 setInterval(checkDue,30000);document.addEventListener('visibilitychange',checkDue);
+
+const pushButton=el('rem-push'),pushStatus=el('rem-push-status');
+const pushSupported=()=>('serviceWorker' in navigator)&&('PushManager' in window)&&('Notification' in window);
+async function pushState(){
+ if(!pushSupported()){pushButton.disabled=true;pushStatus.textContent='Notificaciones no disponibles. En iPhone, instala NEXO en la pantalla de inicio y ábrelo desde su icono.';return}
+ if(Notification.permission==='denied'){pushButton.disabled=true;pushStatus.textContent='Permiso bloqueado. Habilítalo en los ajustes del navegador o del celular.';return}
+ pushButton.disabled=false;
+ const reg=await navigator.serviceWorker.getRegistration();const sub=await reg?.pushManager.getSubscription();
+ const active=!!sub&&Notification.permission==='granted'&&localStorage.getItem('nexo_push_owner')===state.userId;
+ pushButton.textContent=active?'Desactivar notificaciones':'Activar notificaciones';
+ pushStatus.textContent=active?'Notificaciones activadas en este dispositivo.':'Activa las alertas para recibir recordatorios en segundo plano.';
+}
+window.nexoDisablePush=async()=>{
+ const reg=await navigator.serviceWorker?.getRegistration();const sub=await reg?.pushManager?.getSubscription();
+ if(sub){try{if(state.session)await api('/rest/v1/nexo_push_subscriptions?endpoint=eq.'+encodeURIComponent(sub.endpoint),{method:'DELETE'})}finally{await sub.unsubscribe();localStorage.removeItem('nexo_push_owner')}}
+ else localStorage.removeItem('nexo_push_owner');
+};
+pushButton.onclick=async()=>{
+ pushButton.disabled=true;
+ try{
+ if(!pushSupported())throw Error('Este dispositivo no admite notificaciones Web Push.');
+ if(!state.session)throw Error('Inicia sesión primero.');
+ const owner=state.userId;
+ const permission=await Notification.requestPermission();if(permission!=='granted')throw Error('No se concedió el permiso de notificaciones.');
+ const reg=await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('No se pudo iniciar el servicio. Actualiza NEXO.')),10000))]);
+ let sub=await reg.pushManager.getSubscription();
+ if(sub&&localStorage.getItem('nexo_push_owner')===owner){await window.nexoDisablePush();await pushState();return}
+ if(sub){await sub.unsubscribe();sub=null}
+ const key=await api('/functions/v1/nexo-push?action=key');
+ const raw=key.publicKey.replace(/-/g,'+').replace(/_/g,'/');const bytes=Uint8Array.from(atob(raw+'='.repeat((4-raw.length%4)%4)),c=>c.charCodeAt(0));
+ sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+ const j=sub.toJSON();
+ try{
+ if(!state.session||state.userId!==owner)throw Error('La sesión cambió.');
+ await api('/rest/v1/nexo_push_subscriptions',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({endpoint:j.endpoint,p256dh:j.keys.p256dh,auth_key:j.keys.auth})});
+ localStorage.setItem('nexo_push_owner',owner);
+ }catch(e){await sub.unsubscribe();throw e}
+ await pushState();toast('Notificaciones activadas');
+ }catch(e){pushStatus.textContent=e.message||'No se pudieron activar las notificaciones.';pushButton.disabled=false}
+};
+const originalOpen=el('rem-open').onclick;
+el('rem-open').onclick=()=>{originalOpen();pushState().catch(()=>{pushStatus.textContent='No se pudo comprobar el estado de las alertas.'})};
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='NEXO_REMINDER_OPEN'&&state.session&&!dialog.open)el('rem-open').click()});
+if(new URLSearchParams(location.search).get('reminders')==='1'){let tries=0;const timer=setInterval(()=>{if(state.session&&!el('app').classList.contains('hidden')){clearInterval(timer);if(!dialog.open)el('rem-open').click()}else if(++tries>=60)clearInterval(timer)},500)}
+
 })();
