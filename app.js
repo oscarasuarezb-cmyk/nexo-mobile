@@ -2,9 +2,8 @@ const SUPABASE_URL='https://ejixleqymofmjkhitkfq.supabase.co';
 const SUPABASE_KEY='sb_publishable_LoWPZM4YPtteZhmkKzvXYg_c4GQDc9H';
 const STATUSES=['Sin empezar','En curso','Lista','Archivada'];
 const TASK_TYPES=['Operativa','Analítica','Estratégica','Táctica','Desarrollo e innovación','Gestión y coordinación','Administrativa'];
-const AUTO_SYNC_MS=5000;
 const $=s=>document.querySelector(s);
-const state={session:null,userId:null,boards:[],board:null,workspace:null,pages:[],view:'board',pageId:null,role:'viewer',status:'',card:null,newCard:false,deferred:null,saving:false,recorder:null,recordStream:null,recordChunks:[],recordBlob:null,recordStarted:0,recordTimer:null,meetingTasks:[]};
+const state={session:null,userId:null,boards:[],board:null,workspace:null,pages:[],view:'board',pageId:null,role:'viewer',status:'',card:null,newCard:false,deferred:null,recorder:null,recordStream:null,recordChunks:[],recordBlob:null,recordStarted:0,recordTimer:null,meetingTasks:[],workloadView:'area',workloadStatuses:[],voiceRecorder:null,voiceStream:null,voiceChunks:[],voiceBlob:null};
 
 function toast(message){const e=$('#toast');e.textContent=message;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),2600)}
 function normalize(v){return String(v??'').trim()}
@@ -23,7 +22,7 @@ function decodeUser(token){try{return JSON.parse(atob(token.split('.')[1].replac
 function persist(){localStorage.setItem('nexo_session',JSON.stringify(state.session))}
 async function api(path,opts={}){const res=await fetch(SUPABASE_URL+path,{...opts,headers:{...authHeaders(),...(opts.headers||{})}});if(res.status===401&&state.session?.refresh_token){await refresh();return api(path,opts)}if(!res.ok)throw new Error((await res.text())||`Error ${res.status}`);return res.status===204?null:res.json()}
 async function refresh(){const r=await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:state.session.refresh_token})});if(!r.ok){logout();throw new Error('La sesión venció')}state.session=await r.json();state.userId=decodeUser(state.session.access_token);persist()}
-async function signIn(email,password){const r=await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify({email,password}),signal:AbortSignal.timeout(15000)});if(!r.ok){const x=await r.json().catch(()=>({}));throw new Error(x.error_description||x.msg||'No se pudo ingresar')}state.session=await r.json();state.userId=decodeUser(state.session.access_token);persist()}
+async function signIn(email,password){const r=await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify({email,password})});if(!r.ok){const x=await r.json().catch(()=>({}));throw new Error(x.error_description||x.msg||'No se pudo ingresar')}state.session=await r.json();state.userId=decodeUser(state.session.access_token);persist()}
 function logout(){localStorage.removeItem('nexo_session');state.session=null;state.boards=[];$('#app').classList.add('hidden');$('#login').classList.remove('hidden')}
 
 async function loadWorkspace(){
@@ -46,15 +45,46 @@ async function saveWorkspaceSnapshot(){
   if(!result?.length)throw new Error('El espacio cambió en otro dispositivo. Sincroniza e inténtalo otra vez.');
   state.workspace.version=next;state.workspace.updated_at=result[0].updated_at;
 }
+function mergeBoardIntoWorkspace(snapshot,boardSnapshot){
+  if(!snapshot||!boardSnapshot||boardSnapshot.format!=='nexo-board')return false;
+  const pageIds=new Set((boardSnapshot.pages||[]).map(item=>String(item.id)));
+  if(!pageIds.size)return false;
+  const cardIds=new Set((boardSnapshot.boardCards||[]).map(item=>String(item.id)));
+  const before=JSON.stringify(snapshot);
+  const merge=(key,belongs)=>{const current=Array.isArray(snapshot[key])?snapshot[key]:[];const incoming=Array.isArray(boardSnapshot[key])?boardSnapshot[key]:[];snapshot[key]=[...current.filter(item=>!belongs(item)),...structuredClone(incoming)]};
+  merge('pages',item=>pageIds.has(String(item.id)));
+  for(const key of ['blocks','boardColumns','boardCards','meetings'])merge(key,item=>pageIds.has(String(item.pageId||item.page_id)));
+  merge('boardLinks',item=>pageIds.has(String(item.childPageId||item.child_page_id))||cardIds.has(String(item.parentCardId||item.parent_card_id)));
+  return before!==JSON.stringify(snapshot);
+}
+async function mirrorBoardsToWorkspace(){
+  if(!state.workspace||!state.boards.length)return;
+  const apply=()=>{let changed=false;for(const board of state.boards)changed=mergeBoardIntoWorkspace(state.workspace.snapshot||(state.workspace.snapshot={}),board.snapshot)||changed;return changed};
+  for(let attempt=0;attempt<5;attempt++){
+    if(attempt>0)await loadWorkspace();
+    if(!apply())return;
+    try{await saveWorkspaceSnapshot();return}catch(error){
+      if(!/cambi[oó] en otro dispositivo/i.test(String(error?.message||error))||attempt===4)throw error;
+    }
+  }
+}
 async function loadBoards(){
   await loadWorkspace();
   await api('/rest/v1/rpc/nexo_accept_my_invitations',{method:'POST',body:'{}'}).catch(()=>null);
   const select=encodeURIComponent('id,owner_id,title,snapshot,version,updated_at,nexo_board_members!inner(role,user_id)');
   const rows=await api(`/rest/v1/nexo_shared_boards?select=${select}&nexo_board_members.user_id=eq.${state.userId}&order=updated_at.desc`);
-  const mappedBoards=rows.map(b=>{const seen=new Set();const cards=Array.isArray(b.snapshot?.boardCards)?b.snapshot.boardCards:[];b.snapshot.boardCards=cards.filter(card=>{const id=String(card.id||'');if(!id||seen.has(id))return false;seen.add(id);return true});return{...b,myRole:b.nexo_board_members?.[0]?.role||'viewer'}});
-  const workspacePages=Array.isArray(state.workspace?.snapshot?.pages)?state.workspace.snapshot.pages:[];
-  const activePageIds=new Set(workspacePages.filter(p=>!isTrash(p)).map(p=>String(p.id)));
-  state.boards=mappedBoards.filter(b=>{if(String(b.owner_id)!==String(state.userId)||!state.workspace||!activePageIds.size)return true;const rootId=b.snapshot?.rootPageId||b.snapshot?.pageId;return !rootId||activePageIds.has(String(rootId))});
+  const workspacePages=(state.workspace?.snapshot?.pages||[]).filter(page=>!isTrash(page)).map((page,index)=>({...page,_workspaceIndex:index}));
+  const activeBoardIds=new Set(workspacePages.filter(page=>page.kind==='board').map(page=>String(page.id)));
+  const available=rows.map(b=>({...b,myRole:b.nexo_board_members?.[0]?.role||'viewer'})).filter(board=>String(board.owner_id)!==String(state.userId)||!state.workspace||activeBoardIds.has(String(board.id)));
+  const byId=new Map(available.map(board=>[String(board.id),board]));
+  const pageIds=new Set(workspacePages.map(page=>String(page.id)));
+  const children=new Map();
+  workspacePages.forEach(page=>{const parent=page.parentId&&pageIds.has(String(page.parentId))?String(page.parentId):'';children.set(parent,[...(children.get(parent)||[]),page])});
+  for(const siblings of children.values())siblings.sort((a,b)=>(Number(a.position)||0)-(Number(b.position)||0)||a._workspaceIndex-b._workspaceIndex);
+  const ordered=[];const used=new Set();
+  const visit=(parent='',depth=0)=>{for(const page of children.get(parent)||[]){const board=byId.get(String(page.id));if(board){board._depth=depth;ordered.push(board);used.add(String(board.id))}visit(String(page.id),depth+1)}};
+  visit();available.forEach(board=>{if(!used.has(String(board.id))){board._depth=0;ordered.push(board)}});state.boards=ordered;
+  await mirrorBoardsToWorkspace();
   const remembered=localStorage.getItem('nexo_board_id');
   state.board=state.boards.find(b=>b.id===remembered)||state.boards[0]||null;
   if(state.board){state.role=state.board.myRole;localStorage.setItem('nexo_board_id',state.board.id)}
@@ -63,34 +93,14 @@ async function loadBoards(){
 function render(){renderBoardList();renderBoard()}
 function renderBoardList(){
   const host=$('#board-list');host.innerHTML='<div class="drawer-section">TABLEROS</div>';
-  const snap=state.workspace?.snapshot||{};
-  const pages=Array.isArray(snap.pages)?snap.pages:[];
-  const allCards=Array.isArray(snap.boardCards)?snap.boardCards:[];
-  const allLinks=Array.isArray(snap.boardLinks)?snap.boardLinks:[];
-  const pageById=new Map(pages.map(p=>[String(p.id),p]));
-  const cardById=new Map(allCards.map(card=>[String(card.id),card]));
-  const boardByRoot=new Map(state.boards.map(board=>[String(board.snapshot?.rootPageId||board.snapshot?.pageId||''),board]));
-  const boardById=new Map(state.boards.map(board=>[String(board.id),board]));
-  const parentFor=board=>{
-    const rootId=String(board.snapshot?.rootPageId||board.snapshot?.pageId||'');
-    let parentId=String(pageById.get(rootId)?.parentId||'');
-    if(!parentId){const ownPages=Array.isArray(board.snapshot?.pages)?board.snapshot.pages:[];parentId=String(ownPages.find(p=>String(p.id)===rootId)?.parentId||'')}
-    if(!parentId){const link=allLinks.find(x=>String(x.childPageId||x.child_page_id)===rootId);const card=link&&cardById.get(String(link.parentCardId||link.parent_card_id));parentId=String(card?.pageId||card?.page_id||'')}
-    let parent=boardByRoot.get(parentId);
-    if(!parent){for(const candidate of state.boards){if(candidate.id===board.id)continue;const links=Array.isArray(candidate.snapshot?.boardLinks)?candidate.snapshot.boardLinks:[];if(links.some(x=>String(x.childPageId||x.child_page_id)===rootId)){parent=candidate;break}const cards=Array.isArray(candidate.snapshot?.boardCards)?candidate.snapshot.boardCards:[];if(cards.some(card=>String(card.childPageId||card.child_page_id||'')===rootId||String(card.linkedBoardId||card.linked_board_id||'')===String(board.id))){parent=candidate;break}}}
-    const explicit=board.snapshot?.parentBoardId||board.snapshot?.parent_board_id;if(!parent&&explicit)parent=boardById.get(String(explicit));
-    return parent;
-  };
-  const children=new Map(),roots=[];
-  state.boards.forEach(board=>{const parent=parentFor(board);if(parent){const key=String(parent.id);if(!children.has(key))children.set(key,[]);children.get(key).push(board)}else roots.push(board)});
-  const addBoard=(board,depth=0)=>{const btn=document.createElement('button');btn.className='board-item'+(depth?' child':'')+(state.view==='board'&&board.id===state.board?.id?' active':'');btn.style.setProperty('--depth',String(depth));btn.innerHTML=`▦ ${escapeHtml(board.title||'Tablero')}<small>${roleName(board.myRole)}</small>`;btn.onclick=()=>{state.view='board';state.board=board;state.role=board.myRole;state.status='';localStorage.setItem('nexo_board_id',board.id);closeDrawer();render()};host.append(btn);(children.get(String(board.id))||[]).forEach(child=>addBoard(child,depth+1))};
-  roots.forEach(board=>addBoard(board));
+  state.boards.forEach(b=>{const btn=document.createElement('button');btn.className='board-item'+(state.view==='board'&&b.id===state.board?.id?' active':'');btn.style.paddingLeft=`${18+Math.min(Number(b._depth)||0,4)*22}px`;btn.innerHTML=`▦ ${escapeHtml(b.title||'Tablero')}<small>${roleName(b.myRole)}</small>`;btn.onclick=()=>{state.view='board';state.board=b;state.role=b.myRole;state.status='';localStorage.setItem('nexo_board_id',b.id);closeDrawer();render()};host.append(btn)});
   if(state.pages.length){const label=document.createElement('div');label.className='drawer-section';label.textContent='REUNIONES Y APUNTES';host.append(label)}
   state.pages.forEach(p=>{const btn=document.createElement('button');btn.className='board-item'+(state.view==='page'&&String(p.id)===String(state.pageId)?' active':'');btn.innerHTML=`▤ ${escapeHtml(p.title||p.name||'Página')}`;btn.onclick=()=>{state.view='page';state.pageId=p.id;closeDrawer();render()};host.append(btn)});
 }
 function roleName(role){return({owner:'Propietario',admin:'Administrador',editor:'Editor',viewer:'Sólo lectura'})[role]||role}
 function renderBoard(){
   if(state.view==='page'){renderPage();return}
+  $('#workload-btn').classList.remove('hidden');
   $('#board-title').textContent=state.board?.title||'Sin tableros compartidos';$('#role-label').textContent=state.board?roleName(state.role).toUpperCase():'';
   $('.filters').classList.remove('hidden');$('#status-tabs').classList.remove('hidden');$('#columns').classList.remove('hidden');$('#page-view').classList.add('hidden');
   const cards=getCards();const areas=[...new Set(cards.map(c=>normalize(c.area)).filter(Boolean))].sort();const people=[...new Set(cards.map(c=>normalize(c.responsible||c.person)).filter(Boolean))].sort();
@@ -106,6 +116,7 @@ function renderPage(){
   const snap=state.workspace?.snapshot||{};const blocks=(snap.blocks||[]).filter(b=>String(b.pageId||b.page_id)===String(page.id));
   const meeting=page._meeting||(snap.meetings||[]).find(m=>String(m.pageId||m.id)===String(page.id));
   $('#board-title').textContent=page.title||page.name||'Página';$('#role-label').textContent=meeting?'REUNIÓN':'APUNTE';
+  $('#workload-btn').classList.add('hidden');
   $('.filters').classList.add('hidden');$('#status-tabs').classList.add('hidden');$('#columns').classList.add('hidden');$('#empty').classList.add('hidden');
   const host=$('#page-view');host.classList.remove('hidden');let html='';
   let meetingTasks=[];
@@ -134,43 +145,52 @@ async function sendMeetingTasks(host){
   const boardId=host.querySelector('#meeting-board-target').value;const board=state.boards.find(b=>b.id===boardId);if(!board)return toast('Selecciona un tablero');if(board.myRole==='viewer')return toast('No tienes permiso para editar este tablero');
   const columns=board.snapshot?.boardColumns||[];const first=columns.find(c=>normalize(c.title||c.name)==='Sin empezar')||columns[0];if(!first)return toast('El tablero no tiene columnas');
   const cards=board.snapshot.boardCards||(board.snapshot.boardCards=[]);let position=Math.max(0,...cards.filter(c=>String(c.columnId||c.column_id)===String(first.id)).map(c=>Number(c.position)||0))+1;let added=0;
-  host.querySelectorAll('.meeting-task').forEach(row=>{if(!row.querySelector('[data-field="included"]').checked)return;const value=f=>normalize(row.querySelector(`[data-field="${f}"]`).value);const title=value('title');if(!title)return;cards.push({id:crypto.randomUUID(),pageId:board.snapshot.rootPageId||first.pageId||null,columnId:first.id,title:title.toUpperCase(),responsible:value('responsible'),area:value('area'),taskType:'',startDate:'',dueDate:value('dueDate')||'',location:'',details:'',comments:'',estimatedHours:Number(value('estimatedHours'))||0,position:position++,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});added++});
+  host.querySelectorAll('.meeting-task').forEach(row=>{if(!row.querySelector('[data-field="included"]').checked)return;const value=f=>normalize(row.querySelector(`[data-field="${f}"]`).value);const title=value('title');if(!title)return;cards.push({id:crypto.randomUUID(),pageId:board.snapshot.rootPageId||first.pageId||null,columnId:first.id,title:title.toUpperCase(),responsible:value('responsible'),area:value('area'),startDate:'',dueDate:value('dueDate')||'',location:'',details:'',comments:'',estimatedHours:Number(value('estimatedHours'))||0,position:position++,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()});added++});
   if(!added)return toast('Selecciona al menos una tarea');
   const next=board.version+1;const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${board.id}&version=eq.${board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});
   if(!result.length)throw new Error('El tablero cambió en otro dispositivo. Sincroniza e inténtalo otra vez.');board.version=next;board.updated_at=result[0].updated_at;toast(`${added} tarea${added===1?'':'s'} enviada${added===1?'':'s'} al tablero`);
 }
 function blockText(b){const v=b.text??b.content??b.value??b.title;if(typeof v==='string')return v;if(Array.isArray(v))return v.map(x=>typeof x==='string'?x:(x.plain_text||x.text||'')).join('');if(v&&typeof v==='object')return v.text||v.value||v.plain_text||'';return''}
-function isTrash(p){return !!(p.archived||p.trashed||p.deletedAt||p.inTrash)}
+function isTrash(p){return !!(p.archived===true||p.archived===1||p.archived==='1'||p.trashed||p.deletedAt||p.inTrash)}
 function formatDateTime(v){try{return new Intl.DateTimeFormat('es-BO',{dateStyle:'medium',timeStyle:'short'}).format(new Date(v))}catch{return String(v||'')}}
-function taskCard(card){const b=document.createElement('article');b.className='task-card';const person=normalize(card.responsible||card.person),area=normalize(card.area),taskType=normalize(card.taskType||card.task_type),hours=card.estimatedHours??card.hours;const due=normalize(card.dueDate||card.due);b.innerHTML=`<button class="task-card-open" type="button" aria-label="Abrir tarea ${escapeHtml(card.title||'SIN TÍTULO')}"><h4>${escapeHtml(card.title||'SIN TÍTULO')}</h4><div class="meta">${area?`<span class="chip">${escapeHtml(area)}</span>`:''}${taskType?`<span class="chip type">${escapeHtml(taskType)}</span>`:''}${person?`<span class="chip person">${escapeHtml(person)}</span>`:''}${hours?`<span class="chip person">${escapeHtml(hours)} h</span>`:''}</div>${due?`<p class="due">Fecha límite · ${formatDate(due)}</p>`:''}</button>${state.role!=='viewer'?'<button class="task-delete-visible" type="button">Eliminar</button>':''}`;b.querySelector('.task-card-open').onclick=()=>openTask(card);const remove=b.querySelector('.task-delete-visible');if(remove)remove.onclick=async e=>{e.stopPropagation();try{await deleteTask(card)}catch(err){toast(err.message)}};return b}
+function taskCard(card){const b=document.createElement('button');b.className='task-card';const person=normalize(card.responsible||card.person),area=normalize(card.area),taskType=normalize(card.taskType||card.type),hours=card.estimatedHours??card.hours;const due=normalize(card.dueDate||card.due);b.innerHTML=`<h4>${escapeHtml(card.title||'SIN TÍTULO')}</h4><div class="meta">${area?`<span class="chip">${escapeHtml(area)}</span>`:''}${taskType?`<span class="chip">${escapeHtml(taskType)}</span>`:''}${person?`<span class="chip person">${escapeHtml(person)}</span>`:''}${hours?`<span class="chip person">${escapeHtml(hours)} h</span>`:''}</div>${due?`<p class="due">Fecha límite · ${formatDate(due)}</p>`:''}`;b.onclick=()=>openTask(card);return b}
 function fillSelect(sel,values,label){const e=$(sel),v=e.value;e.innerHTML=`<option value="">${label}</option>`+values.map(x=>`<option>${escapeHtml(x)}</option>`).join('');e.value=values.includes(v)?v:''}
 function fillData(sel,values){$(sel).innerHTML=values.map(x=>`<option value="${escapeHtml(x)}">`).join('')}
 function openTask(card){state.newCard=false;populateTaskDialog(card)}
 function openNewTask(column){const now=new Date().toISOString();const card={id:crypto.randomUUID(),pageId:state.board.snapshot.rootPageId,columnId:column.id,title:'',position:0,responsible:'',area:'',taskType:'',startDate:'',dueDate:'',location:'',details:'',comments:'',estimatedHours:0,createdAt:now,updatedAt:now};state.newCard=true;populateTaskDialog(card)}
-function populateTaskDialog(card){state.card=card;$('#task-dialog-title').textContent=state.newCard?'Nueva tarea':(card.title||'Tarea');$('#task-title').value=card.title||'';$('#task-area').value=card.area||'';$('#task-type').innerHTML='<option value="">Sin definir</option>'+TASK_TYPES.map(type=>`<option value="${escapeHtml(type)}">${escapeHtml(type)}</option>`).join('');$('#task-type').value=card.taskType||card.task_type||'';$('#task-person').value=card.responsible||card.person||'';$('#task-hours').value=card.estimatedHours??card.hours??'';$('#task-start').value=isoDate(card.startDate||card.start);$('#task-due').value=isoDate(card.dueDate||card.due);$('#task-location').value=card.location||'';$('#task-details').value=card.details||card.description||'';$('#task-comments').value=card.comments||'';const columns=state.board?.snapshot?.boardColumns||[];$('#task-status').innerHTML=columns.map(c=>`<option value="${escapeHtml(c.id)}"${String(card.columnId)===String(c.id)?' selected':''}>${escapeHtml(c.name||c.title)}</option>`).join('');$('#save-task').classList.toggle('hidden',state.role==='viewer');$('#delete-task').classList.toggle('hidden',state.role==='viewer'||state.newCard);['#task-title','#task-area','#task-type','#task-person','#task-hours','#task-start','#task-due','#task-location','#task-details','#task-comments','#task-status'].forEach(s=>$(s).disabled=state.role==='viewer');$('#task-dialog').showModal()}
-async function saveTask(){
-  if(state.role==='viewer'||state.saving)return;
-  state.saving=true;$('#save-task').disabled=true;
-  const c=state.card;const wasNew=state.newCard;const cards=state.board.snapshot.boardCards||(state.board.snapshot.boardCards=[]);let inserted=false;
-  try{
-    c.title=normalize($('#task-title').value).toUpperCase();if(!c.title)throw new Error('Escribe el nombre de la tarea');
-    c.columnId=$('#task-status').value;c.area=normalize($('#task-area').value);c.taskType=normalize($('#task-type').value);c.responsible=normalize($('#task-person').value);c.estimatedHours=Number($('#task-hours').value)||0;c.startDate=$('#task-start').value||'';c.dueDate=$('#task-due').value||'';c.location=normalize($('#task-location').value);c.details=normalize($('#task-details').value);c.comments=normalize($('#task-comments').value);c.updatedAt=new Date().toISOString();
-    if(wasNew&&!cards.some(x=>String(x.id)===String(c.id))){c.position=cards.filter(x=>String(x.columnId)===String(c.columnId)).length;cards.unshift(c);inserted=true}
-    const next=state.board.version+1;
-    const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${state.board.id}&version=eq.${state.board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:state.board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});
-    if(!result.length)throw new Error('El tablero cambió en otro dispositivo. Sincroniza e inténtalo otra vez.');
-    state.board.version=next;state.board.updated_at=result[0].updated_at;$('#task-dialog').close();state.newCard=false;render();toast('Tarea guardada y sincronizada');
-  }catch(e){if(wasNew&&inserted){const i=cards.indexOf(c);if(i>=0)cards.splice(i,1)}throw e}
-  finally{state.saving=false;$('#save-task').disabled=false}
-}
-async function removeCardFromBoard(cardId){const board=state.board;const cards=board?.snapshot?.boardCards||[];const index=cards.findIndex(c=>String(c.id)===String(cardId));if(index<0)return'already-removed';const removed=cards.splice(index,1)[0];const next=board.version+1;try{const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${board.id}&version=eq.${board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});if(!result.length){cards.splice(index,0,removed);return'conflict'}board.version=next;board.updated_at=result[0].updated_at;return'deleted'}catch(error){cards.splice(index,0,removed);throw error}}
-async function deleteTask(card,closeDialog=false){if(state.role==='viewer'||!card||state.saving)return;if(!confirm(`¿Eliminar definitivamente la tarea “${card.title}”?\n\nSe eliminará también en los demás dispositivos.`))return;state.saving=true;try{let result=await removeCardFromBoard(card.id);if(result==='conflict'){await loadBoards();result=await removeCardFromBoard(card.id)}if(result==='conflict')throw new Error('No se pudo eliminar porque el tablero sigue cambiando. Inténtalo nuevamente.');if(closeDialog&&$('#task-dialog').open)$('#task-dialog').close();render();toast(result==='already-removed'?'La tarea ya estaba eliminada':'Tarea eliminada y sincronizada')}catch(error){await loadBoards().catch(()=>{});throw error}finally{state.saving=false}}
-async function deleteCurrentTask(){if(state.newCard)return;return deleteTask(state.card,true)}
+function populateTaskDialog(card){state.card=card;$('#task-dialog-title').textContent=state.newCard?'Nueva tarea':(card.title||'Tarea');$('#task-title').value=card.title||'';$('#task-area').value=card.area||'';$('#task-person').value=card.responsible||card.person||'';$('#task-type').value=card.taskType||card.type||'';$('#task-hours').value=card.estimatedHours??card.hours??'';$('#task-start').value=isoDate(card.startDate||card.start);$('#task-due').value=isoDate(card.dueDate||card.due);$('#task-location').value=card.location||'';$('#task-details').value=card.details||card.description||'';$('#task-comments').value=card.comments||'';const columns=state.board?.snapshot?.boardColumns||[];$('#task-status').innerHTML=columns.map(c=>`<option value="${escapeHtml(c.id)}"${String(card.columnId)===String(c.id)?' selected':''}>${escapeHtml(c.name||c.title)}</option>`).join('');$('#save-task').classList.toggle('hidden',state.role==='viewer');$('#delete-task').classList.toggle('hidden',state.role==='viewer'||state.newCard);['#task-title','#task-area','#task-person','#task-type','#task-hours','#task-start','#task-due','#task-location','#task-details','#task-comments','#task-status'].forEach(s=>$(s).disabled=state.role==='viewer');$('#task-dialog').showModal()}
+async function saveTask(){if(state.role==='viewer')return;const c=state.card;c.title=normalize($('#task-title').value).toUpperCase();if(!c.title)throw new Error('Escribe el nombre de la tarea');c.columnId=$('#task-status').value;c.area=normalize($('#task-area').value);c.responsible=normalize($('#task-person').value);c.taskType=normalize($('#task-type').value);c.estimatedHours=Number($('#task-hours').value)||0;c.startDate=$('#task-start').value||'';c.dueDate=$('#task-due').value||'';c.location=normalize($('#task-location').value);c.details=normalize($('#task-details').value);c.comments=normalize($('#task-comments').value);c.updatedAt=new Date().toISOString();const cards=state.board.snapshot.boardCards||(state.board.snapshot.boardCards=[]);if(state.newCard){c.position=cards.filter(x=>String(x.columnId)===String(c.columnId)).length;cards.unshift(c)}const next=state.board.version+1;try{const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${state.board.id}&version=eq.${state.board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:state.board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});if(!result.length)throw new Error('El tablero cambió en otro dispositivo. Sincroniza e inténtalo otra vez.');state.board.version=next;state.board.updated_at=result[0].updated_at;await mirrorBoardsToWorkspace();$('#task-dialog').close();state.newCard=false;render();toast('Tarea guardada')}catch(e){if(state.newCard){const i=cards.indexOf(c);if(i>=0)cards.splice(i,1)}throw e}}
+async function deleteCurrentTask(){if(state.role==='viewer'||state.newCard)return;if(!confirm(`¿Eliminar definitivamente la tarea “${state.card.title}”?`))return;const cards=state.board.snapshot.boardCards;const index=cards.findIndex(c=>c.id===state.card.id);if(index<0)return;const removed=cards.splice(index,1)[0];const next=state.board.version+1;try{const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${state.board.id}&version=eq.${state.board.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot:state.board.snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});if(!result.length)throw new Error('El tablero cambió. Sincroniza e inténtalo otra vez.');state.board.version=next;$('#task-dialog').close();render();toast('Tarea eliminada')}catch(e){cards.splice(index,0,removed);throw e}}
 function escapeHtml(s){return String(s).replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
 function isoDate(v){const m=String(v||'').match(/\d{4}-\d{2}-\d{2}/);return m?m[0]:''}
 function formatDate(v){const d=isoDate(v);if(!d)return v;const [y,m,day]=d.split('-');return `${day}/${m}/${y}`}
 function openDrawer(){$('#drawer').classList.add('open');$('#scrim').classList.add('open')}
 function closeDrawer(){$('#drawer').classList.remove('open');$('#scrim').classList.remove('open')}
+
+function openVoiceTask(){state.voiceBlob=null;$('#voice-task-progress').textContent='Presiona grabar y describe la tarea con todos los datos que recuerdes.';$('#voice-task-start').classList.remove('hidden');$('#voice-task-stop').classList.add('hidden');$('#voice-task-analyze').classList.add('hidden');$('#voice-task-audio').classList.add('hidden');$('#voice-task-fields').classList.add('hidden');$('#voice-task-save').classList.add('hidden');$('#voice-board').innerHTML=state.boards.map(board=>`<option value="${escapeHtml(board.id)}"${board.id===state.board?.id?' selected':''}>${escapeHtml(board.title)}</option>`).join('');$('#voice-start').value=new Date().toISOString().slice(0,10);$('#voice-task-dialog').showModal()}
+async function startVoiceTask(){const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});state.voiceStream=stream;const preferred=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(type=>MediaRecorder.isTypeSupported(type));state.voiceRecorder=new MediaRecorder(stream,preferred?{mimeType:preferred}:undefined);state.voiceChunks=[];state.voiceRecorder.ondataavailable=event=>{if(event.data?.size)state.voiceChunks.push(event.data)};state.voiceRecorder.onstop=()=>{state.voiceBlob=new Blob(state.voiceChunks,{type:state.voiceRecorder.mimeType||'audio/webm'});stream.getTracks().forEach(track=>track.stop());const audio=$('#voice-task-audio');audio.src=URL.createObjectURL(state.voiceBlob);audio.classList.remove('hidden');$('#voice-task-analyze').classList.remove('hidden');$('#voice-task-progress').textContent='Audio listo. Presiona Analizar audio.'};state.voiceRecorder.start(1000);$('#voice-task-start').classList.add('hidden');$('#voice-task-stop').classList.remove('hidden');$('#voice-task-progress').textContent='Grabando… menciona tarea, responsable, área, fecha y horas.'}
+function stopVoiceTask(){if(state.voiceRecorder?.state==='recording')state.voiceRecorder.stop();$('#voice-task-stop').classList.add('hidden')}
+function inferVoiceType(text,fallback=''){const value=normalize(text).toLocaleLowerCase('es');if(/estrat[eé]g/.test(value))return'Estratégica';if(/t[aá]ctic/.test(value))return'Táctica';if(/anal[ií]tic/.test(value))return'Analítica';if(/desarrollo\s+e\s+innovaci[oó]n|innovaci[oó]n/.test(value))return'Desarrollo e innovación';if(/gesti[oó]n\s+y\s+coordinaci[oó]n/.test(value))return'Gestión y coordinación';if(/administrativ/.test(value))return'Administrativa';if(/operativ/.test(value))return'Operativa';const canonical=TASK_TYPES.find(type=>type.toLocaleLowerCase('es')===normalize(fallback).toLocaleLowerCase('es'));if(canonical)return canonical;if(/automat|herramient|aplicaci|innov|desarroll/.test(value))return'Desarrollo e innovación';if(/objetiv|largo plazo|planific/.test(value))return'Estratégica';if(/analiz|indicador|diagn[oó]st|datos/.test(value))return'Analítica';if(/reuni[oó]n|coordina|seguimiento/.test(value))return'Gestión y coordinación';if(/tr[aá]mite|aproba|documenta/.test(value))return'Administrativa';if(/implementar|ejecutar|plan de acci[oó]n/.test(value))return'Táctica';return'Operativa'}
+async function analyzeVoiceTask(){if(!state.voiceBlob)throw new Error('Primero graba la tarea');$('#voice-task-progress').textContent='Transcribiendo y completando la tarea…';const form=new FormData();form.append('audio',state.voiceBlob,state.voiceBlob.type.includes('mp4')?'tarea.m4a':'tarea.webm');const transcription=await callNexoAi('transcribe',form,true);const transcript=normalize(transcription.text);if(!transcript)throw new Error('No se detectó voz comprensible');let task={};let partial=false;try{const analyzed=await callNexoAi('tasks',{transcript,meetingDate:new Date().toISOString().slice(0,10)});task=analyzed.tasks?.[0]||{}}catch{partial=true}$('#voice-title').value=normalize(task.title||transcript).toUpperCase();$('#voice-person').value=normalize(task.responsible);$('#voice-area').value=normalize(task.area);$('#voice-type').value=inferVoiceType(transcript,task.taskType);$('#voice-due').value=isoDate(task.dueDate);$('#voice-hours').value=Number(task.estimatedHours)||1;$('#voice-details').value=transcript;$('#voice-task-fields').classList.remove('hidden');$('#voice-task-save').classList.remove('hidden');$('#voice-task-progress').textContent=partial?'Audio transcrito. Completa los datos que falten y guarda la tarea.':'Revisa y edita los datos antes de guardar.'}
+async function saveVoiceTask(){const board=state.boards.find(item=>item.id===$('#voice-board').value);if(!board)throw new Error('Selecciona un tablero');const title=normalize($('#voice-title').value).toUpperCase();if(!title)throw new Error('Escribe el nombre de la tarea');const now=new Date().toISOString();const cardId=crypto.randomUUID();let saved=null;for(let attempt=0;attempt<3&&!saved;attempt++){const latest=(await api(`/rest/v1/nexo_shared_boards?id=eq.${encodeURIComponent(board.id)}&select=id,owner_id,title,snapshot,version,updated_at&limit=1`))?.[0];if(!latest)throw new Error('El tablero ya no está disponible');const snapshot=structuredClone(latest.snapshot||{});const column=(snapshot.boardColumns||[]).find(item=>normalize(item.name||item.title)==='Sin empezar')||(snapshot.boardColumns||[])[0];if(!column)throw new Error('El tablero no tiene columnas');const cards=snapshot.boardCards||(snapshot.boardCards=[]);cards.forEach(item=>{if(String(item.columnId)===String(column.id))item.position=Number(item.position||0)+1});cards.unshift({id:cardId,pageId:snapshot.rootPageId,columnId:column.id,title,position:0,responsible:normalize($('#voice-person').value),area:normalize($('#voice-area').value),taskType:normalize($('#voice-type').value),startDate:$('#voice-start').value,dueDate:$('#voice-due').value,location:'',details:normalize($('#voice-details').value),comments:'',estimatedHours:Number($('#voice-hours').value)||0,createdAt:now,updatedAt:now});const next=Number(latest.version||0)+1;const result=await api(`/rest/v1/nexo_shared_boards?id=eq.${encodeURIComponent(board.id)}&version=eq.${latest.version}&select=*`,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({snapshot,version:next,updated_at:new Date().toISOString(),updated_by:state.userId})});if(result?.length)saved={...board,...result[0],myRole:board.myRole}}if(!saved)throw new Error('No se pudo guardar después de sincronizar el tablero. Inténtalo nuevamente.');const index=state.boards.findIndex(item=>item.id===saved.id);if(index>=0)state.boards[index]=saved;state.board=saved;state.role=saved.myRole;$('#voice-task-dialog').close();render();toast('Tarea creada por voz');mirrorBoardsToWorkspace().catch(()=>{})}
+
+function workloadValue(card,view){if(view==='area')return normalize(card.area)||'Sin definir';if(view==='person')return normalize(card.responsible||card.person)||'Sin definir';return normalize(card.taskType||card.type)||'Sin definir'}
+function fillWorkloadSelect(selector,values,emptyLabel){const select=$(selector);select.innerHTML=`<option value="">${emptyLabel}</option>`+values.map(value=>`<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`).join('')}
+function openWorkload(){
+  if(!state.board){toast('Selecciona un tablero');return}state.workloadStatuses=[];state.workloadView='area';
+  const cards=getCards(),years=[...new Set(cards.map(card=>isoDate(card.dueDate||card.due).slice(0,4)).filter(year=>/^\d{4}$/.test(year)))].sort((a,b)=>b.localeCompare(a));
+  const areas=[...new Set(cards.map(card=>normalize(card.area)||'Sin definir'))].sort(),people=[...new Set(cards.map(card=>normalize(card.responsible||card.person)||'Sin definir'))].sort(),types=[...new Set([...TASK_TYPES,...cards.map(card=>normalize(card.taskType||card.type)||'Sin definir')])];
+  fillWorkloadSelect('#workload-year',years,'Todos');fillWorkloadSelect('#workload-month',['01','02','03','04','05','06','07','08','09','10','11','12'],'Todos');fillWorkloadSelect('#workload-area',areas,'Todas');fillWorkloadSelect('#workload-person',people,'Todas');fillWorkloadSelect('#workload-type',types,'Todos');
+  const statusHost=$('#workload-statuses');statusHost.innerHTML='';['',...STATUSES.filter(status=>status!=='Archivada')].forEach(status=>{const button=document.createElement('button');button.type='button';button.textContent=status||'Todas';button.onclick=()=>{if(!status)state.workloadStatuses=[];else state.workloadStatuses=state.workloadStatuses.includes(status)?state.workloadStatuses.filter(item=>item!==status):[...state.workloadStatuses,status];renderWorkload()};statusHost.append(button)});
+  document.querySelectorAll('#workload-tabs button').forEach(button=>button.classList.toggle('active',button.dataset.view===state.workloadView));renderWorkload();$('#workload-dialog').showModal();
+}
+function renderWorkload(){
+  const year=$('#workload-year').value,month=$('#workload-month').value,area=$('#workload-area').value,person=$('#workload-person').value,type=$('#workload-type').value;
+  const cards=getCards().filter(card=>cardStatus(card)!=='Archivada'&&(!state.workloadStatuses.length||state.workloadStatuses.includes(cardStatus(card)))&&(!year||isoDate(card.dueDate||card.due).startsWith(`${year}-`))&&(!month||isoDate(card.dueDate||card.due).slice(5,7)===month)&&(!area||(normalize(card.area)||'Sin definir')===area)&&(!person||(normalize(card.responsible||card.person)||'Sin definir')===person)&&(!type||(normalize(card.taskType||card.type)||'Sin definir')===type));
+  document.querySelectorAll('#workload-statuses button').forEach((button,index)=>button.classList.toggle('active',index===0?!state.workloadStatuses.length:state.workloadStatuses.includes(button.textContent)));
+  const totals=new Map();cards.forEach(card=>{const label=workloadValue(card,state.workloadView);totals.set(label,(totals.get(label)||0)+(Number(card.estimatedHours??card.hours)||0))});const rows=[...totals].map(([label,hours])=>({label,hours})).sort((a,b)=>b.hours-a.hours||a.label.localeCompare(b.label));const total=rows.reduce((sum,row)=>sum+row.hours,0);$('#workload-total').textContent=`${total.toLocaleString('es-BO')} horas`;
+  $('#workload-ranking').innerHTML=rows.length?rows.map((row,index)=>{const percent=total?row.hours/total*100:0;return`<div class="workload-row"><span class="workload-rank">${index+1}</span><div><strong>${escapeHtml(row.label)}</strong><div class="workload-bar"><i style="width:${percent}%"></i></div></div><b class="workload-hours">${row.hours.toLocaleString('es-BO')} h</b><span class="workload-percent">${percent.toLocaleString('es-BO',{maximumFractionDigits:1})}%</span></div>`}).join(''):'<p class="workload-empty">No hay tareas con horas estimadas para estos filtros.</p>';
+}
 
 function openAudioDb(){return new Promise((resolve,reject)=>{const req=indexedDB.open('nexo-local-audio',1);req.onupgradeneeded=()=>req.result.createObjectStore('recordings');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
 async function storeLocalAudio(id,blob){const db=await openAudioDb();return new Promise((resolve,reject)=>{const tx=db.transaction('recordings','readwrite');tx.objectStore('recordings').put(blob,id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
@@ -190,8 +210,13 @@ async function beginRecording(){
 }
 function finishRecording(){if(state.recorder?.state==='recording')state.recorder.stop();clearInterval(state.recordTimer);state.recordTimer=null;$('#record-dot').classList.remove('active');$('#stop-recording').classList.add('hidden')}
 async function callNexoAi(action,body,isForm=false){
-  const headers={apikey:SUPABASE_KEY,Authorization:`Bearer ${state.session.access_token}`};if(!isForm)headers['Content-Type']='application/json';
-  const res=await fetch(`${SUPABASE_URL}/functions/v1/nexo-ai?action=${action}`,{method:'POST',headers,body:isForm?body:JSON.stringify(body)});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.error||'No se pudo procesar la reunión');return data;
+  let lastError=null;
+  for(let attempt=0;attempt<3;attempt++){
+    const headers={apikey:SUPABASE_KEY,Authorization:`Bearer ${state.session.access_token}`};if(!isForm)headers['Content-Type']='application/json';
+    try{const res=await fetch(`${SUPABASE_URL}/functions/v1/nexo-ai?action=${action}`,{method:'POST',headers,body:isForm?body:JSON.stringify(body)});const data=await res.json().catch(()=>({}));if(res.ok)return data;if(res.status===401&&state.session?.refresh_token){await refresh();continue}lastError=new Error(data.error||`No se pudo procesar el audio (error ${res.status})`);if(res.status!==429&&res.status<500)throw lastError}catch(error){lastError=error;if(attempt===2)throw error}
+    await new Promise(resolve=>setTimeout(resolve,700*(attempt+1)));
+  }
+  throw lastError||new Error('No se pudo procesar el audio');
 }
 async function transcribeMeeting(){
   if(!state.recordBlob)throw new Error('Primero graba una reunión');const fd=new FormData();const ext=state.recordBlob.type.includes('mp4')?'m4a':'webm';fd.append('audio',state.recordBlob,`reunion.${ext}`);$('#meeting-progress').textContent='Transcribiendo el audio con OpenAI…';$('#transcribe-recording').disabled=true;
@@ -211,27 +236,15 @@ async function saveMeeting(){
   if(state.recordBlob)await storeLocalAudio(id,state.recordBlob);const snap=state.workspace.snapshot||(state.workspace.snapshot={});(snap.meetings||(snap.meetings=[])).push({id,pageId:id,title,createdAt:now,startedAt:now,transcript,tasks,tasksJson:JSON.stringify(tasks),audioLocalOnly:true,filePath:''});(snap.pages||(snap.pages=[])).push({id,title,createdAt:now,updatedAt:now,type:'meeting'});await saveWorkspaceSnapshot();$('#meeting-dialog').close();resetMeetingDialog();await loadBoards();toast('Reunión guardada y sincronizada')
 }
 
-let automaticSyncTimer;
-async function synchronizeAutomatically(){
-  const editing=$('#task-dialog')?.open||state.saving||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName);
-  if(!state.session||document.hidden||editing)return;
-  try{await loadBoards()}catch{}
-}
-function startAutomaticSync(){
-  if(automaticSyncTimer)clearInterval(automaticSyncTimer);
-  automaticSyncTimer=setInterval(synchronizeAutomatically,AUTO_SYNC_MS);
-}
-window.addEventListener('focus',synchronizeAutomatically);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)void synchronizeAutomatically()});
-
 $('#login-form').onsubmit=async e=>{e.preventDefault();$('#login-error').textContent='';try{await signIn($('#email').value,$('#password').value);await start()}catch(err){$('#login-error').textContent=err.message}};
 $('#logout').onclick=logout;$('#menu-btn').onclick=openDrawer;$('#close-drawer').onclick=closeDrawer;$('#scrim').onclick=closeDrawer;$('#sync-btn').onclick=async()=>{try{await loadBoards();toast('Sincronizado')}catch(e){toast(e.message)}};
-if($('#record-btn'))$('#record-btn').onclick=openMeetingDialog;if($('#start-recording'))$('#start-recording').onclick=async()=>{try{await beginRecording()}catch(e){toast(e.message)}};if($('#stop-recording'))$('#stop-recording').onclick=finishRecording;if($('#transcribe-recording'))$('#transcribe-recording').onclick=async()=>{try{await transcribeMeeting()}catch(e){$('#meeting-progress').textContent=e.message}};if($('#generate-meeting-tasks'))$('#generate-meeting-tasks').onclick=async()=>{try{await generateMeetingTasks()}catch(e){$('#meeting-progress').textContent=e.message}};if($('#save-meeting'))$('#save-meeting').onclick=async()=>{try{await saveMeeting()}catch(e){$('#meeting-progress').textContent=e.message}};if($('#close-meeting'))$('#close-meeting').onclick=()=>{if(state.recorder?.state==='recording')finishRecording()};
+$('#workload-btn').onclick=openWorkload;['#workload-year','#workload-month','#workload-area','#workload-person','#workload-type'].forEach(selector=>$(selector).onchange=renderWorkload);document.querySelectorAll('#workload-tabs button').forEach(button=>button.onclick=()=>{state.workloadView=button.dataset.view;document.querySelectorAll('#workload-tabs button').forEach(item=>item.classList.toggle('active',item===button));renderWorkload()});
+$('#voice-task-btn').onclick=openVoiceTask;$('#voice-task-start').onclick=async()=>{try{await startVoiceTask()}catch(error){toast(error.message)}};$('#voice-task-stop').onclick=stopVoiceTask;$('#voice-task-analyze').onclick=async()=>{try{await analyzeVoiceTask()}catch(error){$('#voice-task-progress').textContent=error.message}};$('#voice-task-save').onclick=async()=>{try{await saveVoiceTask()}catch(error){$('#voice-task-progress').textContent=error.message}};
+$('#record-btn').onclick=openMeetingDialog;$('#start-recording').onclick=async()=>{try{await beginRecording()}catch(e){toast(e.message)}};$('#stop-recording').onclick=finishRecording;$('#transcribe-recording').onclick=async()=>{try{await transcribeMeeting()}catch(e){$('#meeting-progress').textContent=e.message}};$('#generate-meeting-tasks').onclick=async()=>{try{await generateMeetingTasks()}catch(e){$('#meeting-progress').textContent=e.message}};$('#save-meeting').onclick=async()=>{try{await saveMeeting()}catch(e){$('#meeting-progress').textContent=e.message}};$('#close-meeting').onclick=()=>{if(state.recorder?.state==='recording')finishRecording()};
 $('#area-filter').onchange=renderBoard;$('#person-filter').onchange=renderBoard;
 $('#task-form').onsubmit=async e=>{if(e.submitter?.value==='cancel')return;e.preventDefault();try{await saveTask()}catch(err){toast(err.message)}};
 $('#delete-task').onclick=async()=>{try{await deleteCurrentTask()}catch(err){toast(err.message)}};
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();state.deferred=e;$('#install-btn').classList.remove('hidden')});$('#install-btn').onclick=async()=>{if(state.deferred){state.deferred.prompt();await state.deferred.userChoice;state.deferred=null;$('#install-btn').classList.add('hidden')}};
-async function start(){if(!state.session)return;$('#login').classList.add('hidden');$('#app').classList.remove('hidden');try{await loadBoards();startAutomaticSync()}catch(e){if(/sesión/i.test(e.message))return;toast('No se pudieron cargar los tableros')}}
-if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js'));
+async function start(){if(!state.session)return;$('#login').classList.add('hidden');$('#app').classList.remove('hidden');try{await loadBoards()}catch(e){if(/sesión/i.test(e.message))return;toast('No se pudieron cargar los tableros')}}
+if('serviceWorker'in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js?v=22').then(registration=>registration.update()));
 try{state.session=JSON.parse(localStorage.getItem('nexo_session'));state.userId=state.session&&decodeUser(state.session.access_token)}catch{}start();
-
