@@ -1,5 +1,8 @@
-const CACHE='nexo-mobile-v27';
-const SHELL=['./','index.html','styles.css?v=27','app.js?v=27','reminders.js?v=27','manifest.webmanifest?v=27','icon.svg','icon-192.png','icon-512.png','favicon-48.png','favicon-96.png'];
+const CACHE='nexo-mobile-v28';
+const SHELL=['./','index.html','styles.css?v=28','app.js?v=28','reminders.js?v=28','manifest.webmanifest?v=28','icon.svg','icon-192.png','icon-512.png','favicon-48.png','favicon-96.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(url=>new Request(url,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('nexo-mobile-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url).origin!==location.origin)return;e.respondWith((async()=>{const cache=await caches.open(CACHE);try{const r=await fetch(e.request,{cache:'no-cache'});if(r.ok)await cache.put(e.request,r.clone());return r}catch(error){const cached=await cache.match(e.request);if(cached)return cached;if(e.request.mode==='navigate'){const shell=await cache.match('index.html');if(shell)return shell}return new Response('Sin conexión',{status:503,headers:{'Content-Type':'text/plain; charset=utf-8'}})}})())});
+
+self.addEventListener('push',e=>{let p={};try{p=e.data?.json()||{}}catch{}e.waitUntil(self.registration.showNotification('NEXO · Recordatorio',{body:'Tienes un recordatorio pendiente. Abre NEXO para revisarlo.',icon:'icon-192.png',badge:'icon-192.png',tag:typeof p.tag==='string'?p.tag:'nexo-reminder'}))});
+self.addEventListener('notificationclick',e=>{e.notification.close();e.waitUntil((async()=>{const url=new URL('./',self.registration.scope).href;const list=await self.clients.matchAll({type:'window',includeUncontrolled:true});const client=list.find(c=>c.url.startsWith(url));if(client){await client.focus();client.postMessage({type:'NEXO_REMINDER_OPEN'});}else await self.clients.openWindow(url+'?reminders=1')})())});
