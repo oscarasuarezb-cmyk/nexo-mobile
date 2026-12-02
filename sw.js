@@ -1,5 +1,5 @@
-const CACHE='nexo-mobile-v22';
-const SHELL=['./','index.html','styles.css?v=22','app.js?v=22','manifest.webmanifest?v=22','icon.svg','icon-192.png','icon-512.png','favicon-48.png','favicon-96.png'];
+const CACHE='nexo-mobile-v23';
+const SHELL=['./','index.html','styles.css?v=23','app.js?v=23','manifest.webmanifest?v=23','icon.svg','icon-192.png','icon-512.png','favicon-48.png','favicon-96.png'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(url=>new Request(url,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('nexo-mobile-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url).origin!==location.origin)return;e.respondWith((async()=>{const cache=await caches.open(CACHE);try{const r=await fetch(e.request,{cache:'no-cache'});if(r.ok)await cache.put(e.request,r.clone());return r}catch(error){const cached=await cache.match(e.request);if(cached)return cached;if(e.request.mode==='navigate'){const shell=await cache.match('index.html');if(shell)return shell}return new Response('Sin conexión',{status:503,headers:{'Content-Type':'text/plain; charset=utf-8'}})}})())});
