@@ -63,7 +63,7 @@
       <div class="dialog-head"><div><p class="eyebrow">DETALLE DE TAREA</p><h3 id="task-dialog-title">Tarea</h3></div><button value="cancel" class="icon-btn">×</button></div>
       <label>Tarea<input id="task-title" required></label>
       <div class="grid2">
-        <label>Estado<select id="task-status"></select></label>
+        <label>Estado<select id="task-status"></select></label>\n        <label>Tipo<select id="task-type"><option value="">Sin definir</option></select></label>
         <label>Área<input id="task-area" list="areas"></label>
         <label>Responsable<input id="task-person" list="people"></label>
         <label>Horas estimadas<input id="task-hours" type="number" min="0" step="0.5"></label>
@@ -93,7 +93,7 @@
     </form>
   </dialog>
   <datalist id="areas"></datalist><datalist id="people"></datalist>
-  <script src="app.js?v=20" defer></script>
+  <script src="app.js?v=21" defer></script>
 </body>
 </html>
 
