@@ -62,7 +62,10 @@ async function pushState(){
  if(Notification.permission==='denied'){pushButton.disabled=true;pushStatus.textContent='Permiso bloqueado. Habilítalo en los ajustes del navegador o del celular.';return}
  pushButton.disabled=false;
  const reg=await navigator.serviceWorker.getRegistration();const sub=await reg?.pushManager.getSubscription();
- const active=!!sub&&Notification.permission==='granted'&&localStorage.getItem('nexo_push_owner')===state.userId;
+ const owned=!!sub&&Notification.permission==='granted'&&localStorage.getItem('nexo_push_owner')===state.userId;
+ const active=owned&&!!(await api('/rest/v1/nexo_push_subscriptions?select=id&endpoint=eq.'+encodeURIComponent(sub.endpoint)+'&limit=1'))?.length;
+ el('rem-push-test').disabled=!active;
+ if(owned&&!active){pushButton.textContent='Reparar notificaciones';pushStatus.textContent='Registro caducado. Pulsa Reparar notificaciones.';return}
  pushButton.textContent=active?'Desactivar notificaciones':'Activar notificaciones';
  pushStatus.textContent=active?'Notificaciones activadas en este dispositivo.':'Activa las alertas para recibir recordatorios en segundo plano.';
 }
@@ -80,7 +83,7 @@ pushButton.onclick=async()=>{
  const permission=await Notification.requestPermission();if(permission!=='granted')throw Error('No se concedió el permiso de notificaciones.');
  const reg=await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('No se pudo iniciar el servicio. Actualiza NEXO.')),10000))]);
  let sub=await reg.pushManager.getSubscription();
- if(sub&&localStorage.getItem('nexo_push_owner')===owner){await window.nexoDisablePush();await pushState();return}
+ if(sub&&localStorage.getItem('nexo_push_owner')===owner&&(await api('/rest/v1/nexo_push_subscriptions?select=id&endpoint=eq.'+encodeURIComponent(sub.endpoint)+'&limit=1'))?.length){await window.nexoDisablePush();await pushState();return}
  if(sub){await sub.unsubscribe();sub=null}
  const key=await api('/functions/v1/nexo-push?action=key');
  const raw=key.publicKey.replace(/-/g,'+').replace(/_/g,'/');const bytes=Uint8Array.from(atob(raw+'='.repeat((4-raw.length%4)%4)),c=>c.charCodeAt(0));
@@ -94,6 +97,7 @@ pushButton.onclick=async()=>{
  await pushState();toast('Notificaciones activadas');
  }catch(e){pushStatus.textContent=e.message||'No se pudieron activar las notificaciones.';pushButton.disabled=false}
 };
+el('rem-push-test').onclick=async()=>{const btn=el('rem-push-test');btn.disabled=true;try{const reg=await navigator.serviceWorker.getRegistration();const sub=await reg?.pushManager.getSubscription();if(!sub)throw Error('Activa las notificaciones primero.');const r=await api('/functions/v1/nexo-push?action=test',{method:'POST',body:JSON.stringify({endpoint:sub.endpoint})});if(r.ok){pushStatus.textContent='Prueba aceptada por el proveedor (HTTP '+r.status+'). Comprueba la notificación de Android.';return}if(r.reason==='subscription_expired'||r.reason==='not_registered'){await pushState();pushStatus.textContent='Suscripción inválida (HTTP '+(r.status||'—')+'). Pulsa Reparar notificaciones y vuelve a probar.'}else pushStatus.textContent='Prueba fallida: '+r.reason+(r.status?' (HTTP '+r.status+')':'');}catch(e){pushStatus.textContent=e.message}finally{btn.disabled=false}};
 const originalOpen=el('rem-open').onclick;
 el('rem-open').onclick=()=>{originalOpen();pushState().catch(()=>{pushStatus.textContent='No se pudo comprobar el estado de las alertas.'})};
 if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='NEXO_REMINDER_OPEN'&&state.session&&!dialog.open)el('rem-open').click()});
