@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#191816">
   <meta name="description" content="NEXO móvil: tableros y tareas sincronizados con acceso controlado.">
-  <link rel="manifest" href="manifest.webmanifest?v=29">
+  <link rel="manifest" href="manifest.webmanifest?v=30">
   <link rel="icon" href="favicon-48.png" type="image/png" sizes="48x48">
   <link rel="icon" href="favicon-96.png" type="image/png" sizes="96x96">
   <link rel="shortcut icon" href="icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=29">
+  <link rel="stylesheet" href="styles.css?v=30">
   <title>NEXO</title>
 </head>
 <body>
@@ -120,8 +120,8 @@
     </form>
   </dialog>
   <datalist id="areas"></datalist><datalist id="people"></datalist>
-  <dialog id="reminders-dialog"><div class="dialog-head"><h3>Recordatorios personales</h3><button id="rem-close" type="button" class="icon-btn">×</button></div><p class="meeting-privacy">Hora Bolivia. Activa las notificaciones para recibir alertas incluso con NEXO cerrado.</p><div class="record-actions"><button id="rem-refresh" type="button" class="secondary">Actualizar</button><button id="rem-new" type="button" class="primary">Nuevo</button></div><div class="record-actions"><button id="rem-push" type="button" class="secondary">Activar notificaciones</button><button id="rem-push-test" type="button" class="secondary">Enviar prueba</button></div><p id="rem-push-status" role="status" aria-live="polite"></p><div id="rem-list"></div><form id="rem-form" class="hidden"><label>Recordatorio<textarea id="rem-title" maxlength="2000" required rows="2"></textarea></label><div class="record-actions"><button id="rem-record" type="button" class="secondary">🎙 Grabar</button><button id="rem-stop" type="button" class="secondary hidden">Detener y transcribir</button></div><label>Fecha y hora (Bolivia)<input id="rem-due" type="datetime-local" required></label><label>Repetición<select id="rem-repeat"><option value="once">No repetir</option><option value="daily">Diaria</option><option value="weekly">Semanal</option><option value="monthly">Mensual</option></select></label><button id="rem-save" type="submit" class="primary">Guardar recordatorio</button></form><p id="rem-status" role="status" aria-live="polite"></p></dialog>
-<script src="app.js?v=29" defer></script>
-<script src="reminders.js?v=29" defer></script>
+  <dialog id="reminders-dialog"><div class="dialog-head"><h3>Recordatorios personales</h3><button id="rem-close" type="button" class="icon-btn">×</button></div><p class="meeting-privacy">V30 · Hora Bolivia. Activa las notificaciones para recibir alertas incluso con NEXO cerrado.</p><div class="record-actions"><button id="rem-refresh" type="button" class="secondary">Actualizar</button><button id="rem-new" type="button" class="primary">Nuevo</button></div><div class="record-actions"><button id="rem-push" type="button" class="secondary">Activar notificaciones</button><button id="rem-push-test" disabled type="button" class="secondary">Enviar prueba</button></div><p id="rem-push-status" role="status" aria-live="polite"></p><div id="rem-list"></div><form id="rem-form" class="hidden"><label>Recordatorio<textarea id="rem-title" maxlength="2000" required rows="2"></textarea></label><div class="record-actions"><button id="rem-record" type="button" class="secondary">🎙 Grabar</button><button id="rem-stop" type="button" class="secondary hidden">Detener y transcribir</button></div><label>Fecha y hora (Bolivia)<input id="rem-due" type="datetime-local" required></label><label>Repetición<select id="rem-repeat"><option value="once">No repetir</option><option value="daily">Diaria</option><option value="weekly">Semanal</option><option value="monthly">Mensual</option></select></label><button id="rem-save" type="submit" class="primary">Guardar recordatorio</button></form><p id="rem-status" role="status" aria-live="polite"></p></dialog>
+<script src="app.js?v=30" defer></script>
+<script src="reminders.js?v=30" defer></script>
 </body>
 </html>
