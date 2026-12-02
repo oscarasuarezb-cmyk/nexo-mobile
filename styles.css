@@ -9,3 +9,28 @@
 @media(max-width:560px){.workload-dialog form{padding:16px}.workload-filters{grid-template-columns:repeat(5,125px)}.workload-row{grid-template-columns:25px minmax(100px,1fr) auto 42px}.board-actions .secondary{padding:8px 10px}}
 .top-actions{display:flex!important;align-items:center}.record-btn{border:0;border-radius:9px;background:#f7e5e2;color:#aa332d;padding:8px 11px;font-size:12px;font-weight:700}.meeting-privacy{margin:0;background:#f3f1ed;border-radius:11px;padding:12px;color:#6b6760;font-size:13px}.record-clock{display:flex;align-items:center;gap:10px;font-size:28px}.record-clock span{color:#aaa;font-size:20px}.record-clock span.active{color:#d43d35;animation:pulse 1.2s infinite}.record-actions{display:flex;gap:8px;flex-wrap:wrap}.danger-bg{background:#c83d35}.meeting-progress{min-height:20px;margin:0;color:#716d66;font-size:13px}.meeting-task-preview{border:1px solid #ddd9d2;border-radius:12px;padding:12px;margin:9px 0}.meeting-task-preview input{margin-bottom:8px}.meeting-task-preview .task-fields{margin-top:8px}#meeting-audio{width:100%}#save-meeting{width:100%}@keyframes pulse{50%{opacity:.35}}@media(max-width:560px){.record-btn{font-size:0;padding:9px}.record-btn:first-letter{font-size:16px}.topbar{padding-left:9px;padding-right:9px}}
 .voice-task-btn{border:0;border-radius:9px;background:#20201d;color:#fff;padding:8px 11px;font-size:12px;font-weight:700}.voice-task-dialog{width:min(94vw,660px)}#voice-task-audio{width:100%}#voice-task-save{width:100%}.voice-wide{grid-column:1/-1}@media(max-width:560px){.voice-task-btn{font-size:0;padding:9px}.voice-task-btn:first-letter{font-size:17px}}
+
+/* Personal reminders: mobile-friendly dialog, independent of board styling */
+#reminders-dialog{width:min(calc(100vw - 32px),520px);max-height:calc(100dvh - 48px);padding:22px;color:#242321;overflow:auto;overscroll-behavior:contain}
+#reminders-dialog .dialog-head{align-items:center;gap:12px;margin-bottom:14px}
+#reminders-dialog .dialog-head h3{font-size:21px;line-height:1.25;font-weight:700}
+#reminders-dialog .dialog-head .icon-btn{flex:none;width:40px;height:40px;border-radius:10px;background:#f3f1ed;padding:0}
+#reminders-dialog .meeting-privacy{font-size:12px;line-height:1.5;margin-bottom:16px}
+#reminders-dialog>.record-actions{display:grid;grid-template-columns:1fr 1fr;margin-bottom:16px;gap:10px}
+#reminders-dialog button{min-height:40px;font-size:13px}
+#rem-list{display:grid;gap:10px;color:#77736d;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+#rem-list:empty{display:none}
+#rem-list .meeting-task-preview{margin:0;padding:14px;background:#fbfaf8;border-color:#e2dfd9}
+#rem-list strong{display:block;font-size:15px;line-height:1.4;color:#242321}
+#rem-list .muted{margin:6px 0 12px;text-align:left;font-size:12px;max-width:none}
+#rem-list .record-actions{gap:6px}
+#rem-list .record-actions button{font-size:12px;min-height:36px;padding:8px 10px}
+#rem-form{border-top:1px solid #e5e2dc;margin-top:18px;padding:18px 0 0;gap:14px}
+#rem-form textarea{resize:vertical;min-height:72px}
+#rem-form input,#rem-form select,#rem-form textarea{min-width:0;font-size:16px}
+#rem-form .record-actions button{flex:1}
+#rem-save{width:100%}
+#rem-status{margin:12px 0 0;font-size:13px;line-height:1.4;color:#6b6760;overflow-wrap:anywhere}
+#rem-status:empty{display:none}
+#rem-open{margin-top:12px;text-align:left}
+@media(max-width:480px){#reminders-dialog{padding:18px;width:calc(100vw - 28px)}#reminders-dialog .dialog-head h3{font-size:19px}}
