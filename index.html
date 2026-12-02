@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#191816">
   <meta name="description" content="NEXO móvil: tableros y tareas sincronizados con acceso controlado.">
-  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="manifest" href="manifest.webmanifest?v=22">
   <link rel="icon" href="favicon-48.png" type="image/png" sizes="48x48">
   <link rel="icon" href="favicon-96.png" type="image/png" sizes="96x96">
   <link rel="shortcut icon" href="icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=22">
   <title>NEXO</title>
 </head>
 <body>
@@ -32,7 +32,7 @@
     <header class="topbar">
       <button id="menu-btn" class="icon-btn" aria-label="Abrir tableros">☰</button>
       <div><span class="logo">N</span><strong>NEXO</strong></div>
-      <div class="top-actions"><button id="record-btn" class="record-btn" type="button">● Grabar reunión</button><button id="sync-btn" class="icon-btn" aria-label="Sincronizar">↻</button></div>
+      <div class="top-actions"><button id="voice-task-btn" class="voice-task-btn" type="button">🎙 Tarea</button><button id="record-btn" class="record-btn" type="button">● Grabar reunión</button><button id="sync-btn" class="icon-btn" aria-label="Sincronizar">↻</button></div>
     </header>
 
     <aside id="drawer" class="drawer">
@@ -45,7 +45,7 @@
     <section class="content">
       <div class="board-heading">
         <div><p id="role-label" class="eyebrow"></p><h2 id="board-title">Tus tableros</h2></div>
-        <button id="install-btn" class="install hidden">Instalar</button>
+        <div class="board-actions"><button id="workload-btn" class="secondary" type="button">Carga</button><button id="install-btn" class="install hidden">Instalar</button></div>
       </div>
       <div class="filters">
         <select id="area-filter" aria-label="Filtrar por área"><option value="">Todas las áreas</option></select>
@@ -63,9 +63,10 @@
       <div class="dialog-head"><div><p class="eyebrow">DETALLE DE TAREA</p><h3 id="task-dialog-title">Tarea</h3></div><button value="cancel" class="icon-btn">×</button></div>
       <label>Tarea<input id="task-title" required></label>
       <div class="grid2">
-        <label>Estado<select id="task-status"></select></label>\n        <label>Tipo<select id="task-type"><option value="">Sin definir</option></select></label>
+        <label>Estado<select id="task-status"></select></label>
         <label>Área<input id="task-area" list="areas"></label>
         <label>Responsable<input id="task-person" list="people"></label>
+        <label>Tipo<select id="task-type"><option value="">Sin definir</option><option>Operativa</option><option>Analítica</option><option>Estratégica</option><option>Táctica</option><option>Desarrollo e innovación</option><option>Gestión y coordinación</option><option>Administrativa</option></select></label>
         <label>Horas estimadas<input id="task-hours" type="number" min="0" step="0.5"></label>
         <label>Fecha de inicio<input id="task-start" type="date"></label>
         <label>Fecha límite<input id="task-due" type="date"></label>
@@ -74,6 +75,31 @@
       <label>Detalle<textarea id="task-details" rows="4"></textarea></label>
       <label>Comentarios<textarea id="task-comments" rows="3"></textarea></label>
       <div class="actions"><button id="delete-task" type="button" class="secondary danger">Eliminar</button><span class="action-spacer"></span><button value="cancel" class="secondary">Cancelar</button><button id="save-task" value="default" class="primary">Guardar cambios</button></div>
+    </form>
+  </dialog>
+  <dialog id="workload-dialog" class="workload-dialog">
+    <form method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow">CARGA LABORAL ESTIMADA</p><h3 id="workload-total">0 horas</h3><p class="workload-help">Total según los filtros seleccionados</p></div><button value="cancel" class="icon-btn">×</button></div>
+      <div id="workload-statuses" class="workload-statuses"></div>
+      <div class="workload-filters">
+        <label>Año<select id="workload-year"><option value="">Todos</option></select></label>
+        <label>Mes<select id="workload-month"><option value="">Todos</option></select></label>
+        <label>Área<select id="workload-area"><option value="">Todas</option></select></label>
+        <label>Persona<select id="workload-person"><option value="">Todas</option></select></label>
+        <label>Tipo<select id="workload-type"><option value="">Todos</option></select></label>
+      </div>
+      <nav id="workload-tabs" class="workload-tabs"><button type="button" data-view="area" class="active">Por área</button><button type="button" data-view="person">Por persona</button><button type="button" data-view="type">Por tipo</button></nav>
+      <div id="workload-ranking" class="workload-ranking"></div>
+    </form>
+  </dialog>
+  <dialog id="voice-task-dialog" class="voice-task-dialog">
+    <form id="voice-task-form" method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow">NUEVA TAREA POR VOZ</p><h3>Dicta tu tarea</h3></div><button value="cancel" class="icon-btn">×</button></div>
+      <p id="voice-task-progress" class="meeting-privacy">Presiona grabar y describe la tarea con todos los datos que recuerdes.</p>
+      <div class="record-actions"><button id="voice-task-start" type="button" class="primary">● Grabar tarea</button><button id="voice-task-stop" type="button" class="primary danger-bg hidden">■ Detener</button><button id="voice-task-analyze" type="button" class="secondary hidden">Analizar audio</button></div>
+      <audio id="voice-task-audio" class="hidden" controls></audio>
+      <div id="voice-task-fields" class="grid2 hidden"><label>Tarea<input id="voice-title"></label><label>Responsable<input id="voice-person" list="people"></label><label>Área<input id="voice-area" list="areas"></label><label>Tipo<select id="voice-type"><option value="">Sin definir</option><option>Operativa</option><option>Analítica</option><option>Estratégica</option><option>Táctica</option><option>Desarrollo e innovación</option><option>Gestión y coordinación</option><option>Administrativa</option></select></label><label>Fecha de inicio<input id="voice-start" type="date"></label><label>Fecha límite<input id="voice-due" type="date"></label><label>Horas estimadas<input id="voice-hours" type="number" min="0" step="0.5"></label><label>Tablero destino<select id="voice-board"></select></label><label class="voice-wide">Detalles<textarea id="voice-details" rows="4"></textarea></label></div>
+      <button id="voice-task-save" type="button" class="primary hidden">Guardar tarea</button>
     </form>
   </dialog>
   <dialog id="meeting-dialog">
@@ -93,7 +119,6 @@
     </form>
   </dialog>
   <datalist id="areas"></datalist><datalist id="people"></datalist>
-  <script src="app.js?v=21" defer></script>
+  <script src="app.js?v=22" defer></script>
 </body>
 </html>
-
