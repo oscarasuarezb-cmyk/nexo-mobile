@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#191816">
   <meta name="description" content="NEXO móvil: tableros y tareas sincronizados con acceso controlado.">
-  <link rel="manifest" href="manifest.webmanifest?v=43">
+  <link rel="manifest" href="manifest.webmanifest?v=4301">
   <link rel="icon" href="favicon-48.png" type="image/png" sizes="48x48">
   <link rel="icon" href="favicon-96.png" type="image/png" sizes="96x96">
   <link rel="shortcut icon" href="icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=43">
+  <link rel="stylesheet" href="styles.css?v=4301">
   <title>NEXO</title>
 </head>
 <body>
@@ -32,7 +32,7 @@
     <header class="topbar">
       <button id="menu-btn" class="icon-btn" aria-label="Abrir tableros">☰</button>
       <div><span class="logo">N</span><strong>NEXO</strong></div>
-      <div class="top-actions"><button id="voice-task-btn" class="voice-task-btn" type="button">🎙 Tarea</button><button id="record-btn" class="record-btn" type="button">● Grabar reunión</button><button id="sync-btn" class="icon-btn" aria-label="Sincronizar">↻</button></div>
+      <div class="top-actions"><button id="manual-task-btn" class="voice-task-btn" type="button">＋ Tarea</button><button id="voice-task-btn" class="voice-task-btn" type="button">🎙 Tarea</button><button id="record-btn" class="record-btn" type="button">● Grabar reunión</button><button id="sync-btn" class="icon-btn" aria-label="Sincronizar">↻</button></div>
     </header>
 
     <aside id="drawer" class="drawer">
@@ -71,7 +71,7 @@
       <form id="ai-compose" class="ai-compose"><select id="ai-depth" aria-label="Nivel de análisis"><option value="auto">Automático</option><option value="fast">Rápido</option><option value="deep">Profundo</option></select><textarea id="ai-input" rows="1" maxlength="4000" placeholder="Pregúntale a NEXO…"></textarea><button id="ai-mic" type="button" aria-label="Dictar">🎙</button><button id="ai-send" type="submit" aria-label="Enviar">↑</button><button id="ai-stop" type="button" class="hidden" aria-label="Detener">■</button></form>
     </section>
     <section id="reminders-screen" class="content mobile-screen hidden"><div class="mobile-title"><p class="eyebrow">SINCRONIZADOS</p><h2>Recordatorios</h2><button id="new-reminder" class="primary" type="button">＋ Nuevo</button></div><div id="reminders-list" class="reminders-list"></div></section>
-    <section id="more-screen" class="content mobile-screen hidden"><div class="mobile-title"><p class="eyebrow">NEXO MOBILE</p><h2>Más</h2></div><div class="settings-card"><strong>Versión instalada</strong><span>0.43.0</span><p id="sync-detail">Esperando sincronización</p><label><input id="voice-auto-send" type="checkbox"> Enviar automáticamente después de transcribir</label><button id="more-sync" class="secondary" type="button">Sincronizar ahora</button><button id="more-logout" class="secondary danger" type="button">Cerrar sesión</button></div></section>
+    <section id="more-screen" class="content mobile-screen hidden"><div class="mobile-title"><p class="eyebrow">NEXO MOBILE</p><h2>Más</h2></div><div class="settings-card"><strong>Versión instalada</strong><span>0.43.0.1</span><p id="sync-detail">Esperando sincronización</p><p id="sync-health">Conexión: comprobando · Pendientes: 0 · Errores: 0</p><label><input id="voice-auto-send" type="checkbox"> Enviar automáticamente después de transcribir</label><button id="more-sync" class="secondary" type="button">Sincronizar ahora</button><button id="more-logout" class="secondary danger" type="button">Cerrar sesión</button></div></section>
     <nav id="bottom-nav" class="bottom-nav" aria-label="Navegación principal"><button data-view="home" class="active"><span>⌂</span>Inicio</button><button data-view="ai"><span>N</span>NEXO IA</button><button data-view="boards"><span>▦</span>Tableros</button><button data-view="reminders"><span>◷</span>Recordatorios</button><button data-view="more"><span>•••</span>Más</button></nav>
   </main>
 
@@ -79,6 +79,7 @@
     <form id="task-form" method="dialog">
       <div class="dialog-head"><div><p class="eyebrow">DETALLE DE TAREA</p><h3 id="task-dialog-title">Tarea</h3></div><button value="cancel" class="icon-btn">×</button></div>
       <label>Tarea<input id="task-title" required></label>
+      <label>Tablero o subtablero<select id="task-board" required></select></label>
       <div class="grid2">
         <label>Estado<select id="task-status"></select></label>
         <label>Área<input id="task-area" list="areas"></label>
@@ -139,7 +140,7 @@
   <dialog id="reminder-dialog"><form id="reminder-form" method="dialog"><div class="dialog-head"><div><p class="eyebrow">RECORDATORIO</p><h3 id="reminder-dialog-title">Nuevo recordatorio</h3></div><button value="cancel" class="icon-btn">×</button></div><label>Texto<textarea id="reminder-title" maxlength="2000" rows="3" required></textarea></label><label>Fecha y hora (Bolivia)<input id="reminder-due" type="datetime-local" required></label><label>Repetición<select id="reminder-recurrence"><option value="once">Una vez</option><option value="daily">Diariamente</option><option value="weekly">Semanalmente</option><option value="monthly">Mensualmente</option></select></label><div class="actions"><button value="cancel" class="secondary">Cancelar</button><button id="save-reminder" value="default" class="primary">Guardar</button></div></form></dialog>
   <dialog id="reminders-dialog"><div class="dialog-head"><h3>Recordatorios personales</h3><button id="rem-close" type="button" class="icon-btn">×</button></div><p class="meeting-privacy">V30 · Hora Bolivia. Activa las notificaciones para recibir alertas incluso con NEXO cerrado.</p><div class="record-actions"><button id="rem-refresh" type="button" class="secondary">Actualizar</button><button id="rem-new" type="button" class="primary">Nuevo</button></div><div class="record-actions"><button id="rem-push" type="button" class="secondary">Activar notificaciones</button><button id="rem-push-test" disabled type="button" class="secondary">Enviar prueba</button></div><p id="rem-push-status" role="status" aria-live="polite"></p><div id="rem-list"></div><form id="rem-form" class="hidden"><label>Recordatorio<textarea id="rem-title" maxlength="2000" required rows="2"></textarea></label><div class="record-actions"><button id="rem-record" type="button" class="secondary">🎙 Grabar</button><button id="rem-stop" type="button" class="secondary hidden">Detener y transcribir</button></div><label>Fecha y hora (Bolivia)<input id="rem-due" type="datetime-local" required></label><label>Repetición<select id="rem-repeat"><option value="once">No repetir</option><option value="daily">Diaria</option><option value="weekly">Semanal</option><option value="monthly">Mensual</option></select></label><button id="rem-save" type="submit" class="primary">Guardar recordatorio</button></form><p id="rem-status" role="status" aria-live="polite"></p></dialog>
   <datalist id="areas"></datalist><datalist id="people"></datalist>
-  <script src="app.js?v=43" defer></script>
-  <script src="reminders.js?v=43" defer></script>
+  <script src="app.js?v=4301" defer></script>
+  <script src="reminders.js?v=4301" defer></script>
 </body>
 </html>

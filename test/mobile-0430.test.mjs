@@ -9,9 +9,31 @@ test('la navegación móvil expone sólo los cinco accesos solicitados',async()=
   for(const view of ['home','ai','boards','reminders','more'])assert.match(nav,new RegExp(`data-view="${view}"`));
   assert.equal((nav.match(/data-view=/g)||[]).length,5);
 });
-test('la PWA y los recursos se versionan como 0.43',async()=>{
+test('la PWA y los recursos se versionan como 0.43.0.1',async()=>{
   const [html,sw,pkg]=await Promise.all([read('dist/index.html'),read('dist/sw.js'),read('package.json')]);
-  assert.match(html,/app\.js\?v=43/);assert.match(sw,/nexo-mobile-v43/);assert.equal(JSON.parse(pkg).version,'0.43.0');
+  assert.match(html,/app\.js\?v=4301/);assert.match(sw,/nexo-mobile-v4301/);assert.equal(JSON.parse(pkg).version,'0.43.0-1');
+});
+
+test('filtra tarjetas y columnas por el identificador persistente del tablero',async()=>{
+  const app=await read('dist/app.js');
+  assert.match(app,/function pageCards\(snapshot,pageId=boardPageId\(snapshot\)\)/);
+  assert.match(app,/function getCards\(\)\{return pageCards\(state\.board\?\.snapshot\)\}/);
+  assert.match(app,/pageColumns\(state\.board\?\.snapshot\)\.find/);
+  assert.doesNotMatch(app,/function getCards\(\)\{return state\.board\?\.snapshot\?\.boardCards/);
+});
+
+test('creación manual, voz e IA comparten persistencia verificada',async()=>{
+  const [app,html]=await Promise.all([read('dist/app.js'),read('dist/index.html')]);
+  assert.match(html,/id="manual-task-btn"/);assert.match(html,/id="task-board"/);
+  assert.match(app,/async function persistTask/);assert.match(app,/await mirrorBoardsToWorkspace\(\)/);
+  assert.match(app,/saveVoiceTask\(\)[\s\S]*?persistTask/);assert.match(app,/executeTaskProposal\(proposal\)[\s\S]*?persistTask/);
+  assert.match(app,/No se pudo verificar la tarea guardada/);
+});
+
+test('diagnóstico y consultas frescas evitan estados engañosos',async()=>{
+  const [app,html,fn]=await Promise.all([read('dist/app.js'),read('dist/index.html'),read('supabase/functions/nexo-mobile-ai/index.ts')]);
+  assert.match(html,/id="sync-health"/);assert.match(app,/nexo_sync_last_success/);
+  assert.match(fn,/cache:'no-store'/);assert.match(fn,/'Cache-Control':'no-cache'/);
 });
 test('el cliente no contiene claves privadas',async()=>{
   const client=(await read('dist/app.js'))+(await read('dist/sw.js'))+(await read('dist/index.html'));
