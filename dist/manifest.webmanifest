@@ -1,0 +1,20 @@
+{
+  "name": "NEXO",
+  "short_name": "NEXO",
+  "description": "NEXO Mobile 0.43.0: asistente, tableros, tareas y recordatorios sincronizados.",
+  "id": "/nexo-mobile/",
+  "start_url": "/nexo-mobile/?source=pwa",
+  "scope": "/nexo-mobile/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "orientation": "any",
+  "prefer_related_applications": false,
+  "background_color": "#f7f6f3",
+  "theme_color": "#191816",
+  "lang": "es",
+  "icons": [
+    {"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+    {"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+  ]
+}

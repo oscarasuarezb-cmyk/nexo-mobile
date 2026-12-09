@@ -1,0 +1,10 @@
+{
+  "name": "nexo-mobile",
+  "version": "0.43.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check dist/app.js && node --check dist/sw.js"
+  }
+}

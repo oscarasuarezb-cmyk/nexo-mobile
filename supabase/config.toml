@@ -1,0 +1,10 @@
+project_id = "ejixleqymofmjkhitkfq"
+
+[api]
+enabled = true
+
+[auth]
+enabled = true
+
+[functions.nexo-mobile-ai]
+verify_jwt = true

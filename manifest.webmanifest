@@ -1,7 +1,7 @@
 {
   "name": "NEXO",
   "short_name": "NEXO",
-  "description": "Tableros y tareas NEXO con acceso controlado.",
+  "description": "NEXO Mobile 0.43.0: asistente, tableros, tareas y recordatorios sincronizados.",
   "id": "/nexo-mobile/",
   "start_url": "/nexo-mobile/?source=pwa",
   "scope": "/nexo-mobile/",
