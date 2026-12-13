@@ -57,6 +57,16 @@ setInterval(checkDue,30000);document.addEventListener('visibilitychange',checkDu
 
 const pushButton=el('rem-push'),pushStatus=el('rem-push-status');
 const pushSupported=()=>('serviceWorker' in navigator)&&('PushManager' in window)&&('Notification' in window);
+const diagnosticText=(id,value)=>{const node=el(id);if(node)node.textContent=value};
+async function loadPushDiagnostic(){
+ diagnosticText('push-diag-permission',pushSupported()?Notification.permission:'No compatible');
+ diagnosticText('push-diag-connection',navigator.onLine?'En línea':'Sin conexión');
+ const reg=await navigator.serviceWorker?.getRegistration();diagnosticText('push-diag-worker',reg?.active?'Activo':reg?'Registrado, esperando activación':'No registrado');
+ const sub=await reg?.pushManager?.getSubscription();diagnosticText('push-diag-subscription',sub?'Suscripción local presente':'Sin suscripción');
+ diagnosticText('push-diag-sent','Sin datos');diagnosticText('push-diag-received','No verificable todavía');diagnosticText('push-diag-error','Ninguno');
+ if(!state.session||!sub)return;
+ try{const result=await api('/functions/v1/nexo-push?action=status',{method:'POST',body:JSON.stringify({endpoint:sub.endpoint})});diagnosticText('push-diag-subscription',result.subscribed?'Activa y asociada a tu cuenta':'No registrada en el servidor');diagnosticText('push-diag-worker',result.worker?.last_completed_at?'Activo · última ejecución '+fmt(result.worker.last_completed_at):'Sin ejecución reciente confirmada');diagnosticText('push-diag-sent',result.lastDelivery?.sent_at?fmt(result.lastDelivery.sent_at):'Sin envío confirmado');diagnosticText('push-diag-received',result.lastDelivery?.received_at?fmt(result.lastDelivery.received_at):'Sin recepción confirmada');diagnosticText('push-diag-error',result.lastDelivery?.last_error||result.worker?.last_error||'Ninguno')}catch(e){diagnosticText('push-diag-error',e.message||'No se pudo consultar el servidor')}
+}
 async function pushState(){
  if(!pushSupported()){pushButton.disabled=true;pushStatus.textContent='Notificaciones no disponibles. En iPhone, instala NEXO en la pantalla de inicio y ábrelo desde su icono.';return}
  if(Notification.permission==='denied'){pushButton.disabled=true;pushStatus.textContent='Permiso bloqueado. Habilítalo en los ajustes del navegador o del celular.';return}
@@ -94,12 +104,13 @@ pushButton.onclick=async()=>{
  await api('/rest/v1/nexo_push_subscriptions',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({endpoint:j.endpoint,p256dh:j.keys.p256dh,auth_key:j.keys.auth})});
  localStorage.setItem('nexo_push_owner',owner);
  }catch(e){try{await api('/rest/v1/nexo_push_subscriptions?endpoint=eq.'+encodeURIComponent(sub.endpoint),{method:'DELETE'})}catch{}await sub.unsubscribe();localStorage.removeItem('nexo_push_owner');throw e}
- await pushState();if(pushButton.textContent!=='Desactivar notificaciones')throw Error('No se pudo confirmar el registro en el servidor.');toast('Notificaciones activadas');
+ await pushState();await loadPushDiagnostic();if(pushButton.textContent!=='Desactivar notificaciones')throw Error('No se pudo confirmar el registro en el servidor.');toast('Notificaciones activadas');
  }catch(e){pushStatus.textContent=e.message||'No se pudieron activar las notificaciones.';pushButton.disabled=false}
 };
-el('rem-push-test').onclick=async()=>{const btn=el('rem-push-test');btn.disabled=true;try{const reg=await navigator.serviceWorker.getRegistration();const sub=await reg?.pushManager.getSubscription();if(!sub)throw Error('Activa las notificaciones primero.');const r=await api('/functions/v1/nexo-push?action=test',{method:'POST',body:JSON.stringify({endpoint:sub.endpoint})});if(r.ok){pushStatus.textContent='Prueba aceptada por el proveedor (HTTP '+r.status+'). Comprueba la notificación de Android.';return}if(r.reason==='subscription_expired'||r.reason==='not_registered'){await pushState();pushStatus.textContent='Suscripción inválida (HTTP '+(r.status||'—')+'). Pulsa Reparar notificaciones y vuelve a probar.'}else pushStatus.textContent='Prueba fallida: '+r.reason+(r.status?' (HTTP '+r.status+')':'');}catch(e){pushStatus.textContent=e.message}finally{const saved=pushStatus.textContent;await pushState().catch(()=>{btn.disabled=true});pushStatus.textContent=saved;}};
+el('rem-push-test').onclick=async()=>{const btn=el('rem-push-test');btn.disabled=true;try{const reg=await navigator.serviceWorker.getRegistration();const sub=await reg?.pushManager.getSubscription();if(!sub)throw Error('Activa las notificaciones primero.');const r=await api('/functions/v1/nexo-push?action=test',{method:'POST',body:JSON.stringify({endpoint:sub.endpoint})});if(r.ok){pushStatus.textContent='Prueba aceptada por el proveedor (HTTP '+r.status+'). La recepción debe confirmarse en Android.';return}if(r.reason==='subscription_expired'||r.reason==='not_registered'){await pushState();pushStatus.textContent='Suscripción inválida (HTTP '+(r.status||'—')+'). Pulsa Reparar notificaciones y vuelve a probar.'}else pushStatus.textContent='Prueba fallida: '+r.reason+(r.status?' (HTTP '+r.status+')':'');}catch(e){pushStatus.textContent=e.message}finally{const saved=pushStatus.textContent;await pushState().catch(()=>{btn.disabled=true});await loadPushDiagnostic().catch(()=>{});pushStatus.textContent=saved;}};
+el('rem-push-refresh').onclick=()=>void loadPushDiagnostic();
 const originalOpen=el('rem-open').onclick;
-el('rem-open').onclick=()=>{originalOpen();pushState().catch(()=>{pushStatus.textContent='No se pudo comprobar el estado de las alertas.'})};
+el('rem-open').onclick=()=>{originalOpen();pushState().then(loadPushDiagnostic).catch(()=>{pushStatus.textContent='No se pudo comprobar el estado de las alertas.'})};
 if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='NEXO_REMINDER_OPEN'&&state.session&&!dialog.open)el('rem-open').click()});
 if(new URLSearchParams(location.search).get('reminders')==='1'){let tries=0;const timer=setInterval(()=>{if(state.session&&!el('app').classList.contains('hidden')){clearInterval(timer);if(!dialog.open)el('rem-open').click()}else if(++tries>=60)clearInterval(timer)},500)}
 

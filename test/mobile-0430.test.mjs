@@ -9,9 +9,9 @@ test('la navegación móvil expone sólo los cinco accesos solicitados',async()=
   for(const view of ['home','ai','boards','reminders','more'])assert.match(nav,new RegExp(`data-view="${view}"`));
   assert.equal((nav.match(/data-view=/g)||[]).length,5);
 });
-test('la PWA y los recursos se versionan como 0.43.0.1',async()=>{
+test('la PWA y los recursos se versionan como 0.43.0.2',async()=>{
   const [html,sw,pkg]=await Promise.all([read('dist/index.html'),read('dist/sw.js'),read('package.json')]);
-  assert.match(html,/app\.js\?v=4301/);assert.match(sw,/nexo-mobile-v4301/);assert.equal(JSON.parse(pkg).version,'0.43.0-1');
+  assert.match(html,/app\.js\?v=4302/);assert.match(sw,/nexo-mobile-v4302/);assert.equal(JSON.parse(pkg).version,'0.43.0-2');
 });
 
 test('filtra tarjetas y columnas por el identificador persistente del tablero',async()=>{
@@ -45,6 +45,22 @@ test('las acciones son asistidas, idempotentes y usan concurrencia',async()=>{
   const app=await read('dist/app.js');
   assert.match(app,/data-confirm/);assert.match(app,/nexo_action_/);assert.match(app,/version=eq\./);
   assert.match(app,/nexo_mobile_move_task/);assert.match(app,/El tablero cambió/);
+});
+test('la IA propone movimientos editables y reutiliza la RPC manual con verificación',async()=>{
+  const [app,fn]=await Promise.all([read('dist/app.js'),read('supabase/functions/nexo-mobile-ai/index.ts')]);
+  assert.match(fn,/move_task/);assert.match(fn,/moveProposal/);assert.match(fn,/safeProposals/);
+  assert.match(app,/ai-move-proposal/);assert.match(app,/destinationBoardId/);
+  assert.match(app,/async function executeTaskMove/);assert.match(app,/nexo_mobile_move_task/);
+  assert.match(app,/locations\.length!==1/);assert.match(app,/nexo_mobile_ai_action_receipts/);
+});
+test('Push se programa en servidor, confirma recepción y expone diagnóstico sin secretos',async()=>{
+  const [html,reminders,sw,push,sql]=await Promise.all([read('dist/index.html'),read('dist/reminders.js'),read('dist/sw.js'),read('supabase/functions/nexo-push/index.ts'),read('supabase/migrations/20261212010000_nexo_mobile_04302_stability.sql')]);
+  assert.match(html,/Diagnóstico de notificaciones/);assert.match(html,/Enviar notificación de prueba/);
+  assert.match(reminders,/action=status/);assert.match(reminders,/lastDelivery/);
+  assert.match(sw,/receiptToken/);assert.match(sw,/showNotification/);
+  assert.match(push,/action==="receipt"/);assert.match(push,/nexo_push_worker_state/);
+  assert.match(sql,/cron\.schedule/);assert.match(sql,/30 seconds/);assert.match(sql,/attempt_count<3/);
+  assert.doesNotMatch((await read('dist/app.js'))+reminders+sw,/private_key|cron_token|service_role/i);
 });
 test('voz libera el micrófono y permite cancelación de consultas',async()=>{
   const app=await read('dist/app.js');
