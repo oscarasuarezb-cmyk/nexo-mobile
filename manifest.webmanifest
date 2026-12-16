@@ -1,7 +1,7 @@
 {
   "name": "NEXO",
   "short_name": "NEXO",
-  "description": "NEXO Mobile 0.43.0.2: estabilización final de IA y notificaciones Push.",
+  "description": "NEXO Mobile 0.43.0.4 con recordatorios programados y diagnóstico de notificaciones.",
   "id": "/nexo-mobile/",
   "start_url": "/nexo-mobile/?source=pwa",
   "scope": "/nexo-mobile/",

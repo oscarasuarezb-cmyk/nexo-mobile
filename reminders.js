@@ -2,10 +2,10 @@
 (()=> {
 'use strict';
 const el=id=>document.getElementById(id), dialog=el('reminders-dialog'), form=el('rem-form'), status=el('rem-status');
-let editing=null, source='manual', recorder=null, stream=null, busy=false, recording=false, generation=0, polling=false;
-const localValue=d=>new Date(new Date(d).getTime()-4*3600000).toISOString().slice(0,16);
+let editing=null, source='manual', recorder=null, stream=null, busy=false, recording=false, generation=0;
+const localValue=d=>new Date(new Date(d).getTime()-4*3600000).toISOString().slice(0,19);
 const utcValue=s=>new Date(s+'-04:00').toISOString();
-const fmt=d=>new Intl.DateTimeFormat('es-BO',{timeZone:'America/La_Paz',dateStyle:'medium',timeStyle:'short'}).format(new Date(d));
+const fmt=d=>new Intl.DateTimeFormat('es-BO',{timeZone:'America/La_Paz',dateStyle:'medium',timeStyle:'medium'}).format(new Date(d));
 const labels={once:'No repetir',daily:'Diaria',weekly:'Semanal',monthly:'Mensual'};
 function inferReminderDate(transcript,now=Date.now()){
   const t=transcript.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
@@ -17,9 +17,13 @@ function inferReminderDate(transcript,now=Date.now()){
   else if(/\bmanana\b/.test(t.replace(/(?:de|por|en) la manana/g,'')))date=new Date(Date.UTC(base.getUTCFullYear(),base.getUTCMonth(),base.getUTCDate()+1));
   else if(/\bhoy\b/.test(t))date=new Date(Date.UTC(base.getUTCFullYear(),base.getUTCMonth(),base.getUTCDate()));
   else {const days=['domingo','lunes','martes','miercoles','jueves','viernes','sabado'];const day=days.findIndex(d=>new RegExp('\\b'+d+'\\b').test(t));if(day>=0){const delta=(day-base.getUTCDay()+7)%7||7;date=new Date(Date.UTC(base.getUTCFullYear(),base.getUTCMonth(),base.getUTCDate()+delta))}}
-  const relative=t.match(/\ben\s+(\d+)\s+(minutos?|horas?)\b/);
-  if(relative)return new Date(now+Number(relative[1])*(relative[2].startsWith('hora')?3600000:60000)-14400000).toISOString().slice(0,16);
   const numbers={una:1,uno:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,diez:10,once:11,doce:12,trece:13,catorce:14,quince:15,dieciseis:16,diecisiete:17,dieciocho:18,diecinueve:19,veinte:20};
+  const relative=t.match(/\ben\s+(\d+|[a-z]+)\s+(minutos?|horas?)\b/);
+  if(relative){
+    const amount=Number(relative[1])||numbers[relative[1]];
+    if(!Number.isInteger(amount)||amount<1||amount>100000)return null;
+    return localValue(now+amount*(relative[2].startsWith('hora')?3600000:60000));
+  }
   const time=t.match(/\ba la(?:s)?\s+(\d{1,2}|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|dieciseis|diecisiete|dieciocho|diecinueve|veinte)(?:(?::(\d{2}))|(?:\s+y\s+(media|cuarto)))?\s*(a\.?\s*m\.?|p\.?\s*m\.?|de la manana|de la tarde|de la noche)?\b/);
   if(!date||!time)return null;
   let h=Number(time[1]);if(!Number.isFinite(h))h=numbers[time[1]];
@@ -48,33 +52,74 @@ el('rem-close').onclick=()=>{if(!busy)dialog.close()};
 dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault()});
 dialog.addEventListener('close',()=>{generation++;if(recorder?.state==='recording')recorder.stop();stream?.getTracks().forEach(t=>t.stop());stream=null;recording=false;el('rem-save').disabled=false;el('rem-stop').disabled=false;el('rem-record').classList.remove('hidden');el('rem-stop').classList.add('hidden');form.reset();el('rem-list').replaceChildren()});
 el('rem-title').addEventListener('blur',()=>{if(!editing&&!busy&&!recording){const inferred=inferReminderDate(el('rem-title').value);if(inferred){el('rem-due').value=inferred;message('Fecha y hora detectadas. Confirma antes de guardar.')}}});
-form.onsubmit=e=>{e.preventDefault();if(busy||recording){message('Detén la grabación y espera la transcripción antes de guardar.');return}run(async()=>{const title=el('rem-title').value.trim(),due=el('rem-due').value;if(!title||!due)throw Error('Completa el texto y la fecha');const due_at=utcValue(due);if(Date.parse(due_at)+60000<=Date.now())throw Error('La hora ya pasó. Elige una nueva fecha y hora.');busy=true;el('rem-save').disabled=true;try{const payload={title,due_at,recurrence:el('rem-repeat').value,source,updated_at:new Date().toISOString()};if(editing)await patch({id:editing},payload);else{await api('/rest/v1/nexo_reminders',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({...payload,id:crypto.randomUUID()})});await render()}form.classList.add('hidden');message('Recordatorio guardado y sincronizado')}finally{busy=false;el('rem-save').disabled=false}})};
+form.onsubmit=e=>{e.preventDefault();if(busy||recording){message('Detén la grabación y espera la transcripción antes de guardar.');return}run(async()=>{const title=el('rem-title').value.trim(),due=el('rem-due').value;if(!title||!due)throw Error('Completa el texto y la fecha');const due_at=utcValue(due);if(Date.parse(due_at)+60000<=Date.now())throw Error('La hora ya pasó. Elige una nueva fecha y hora.');busy=true;el('rem-save').disabled=true;try{const payload={title,due_at,recurrence:el('rem-repeat').value,source,updated_at:new Date().toISOString()};if(editing)await patch({id:editing},payload);else{await create(payload);await render()}form.classList.add('hidden');message('Recordatorio guardado y sincronizado')}finally{busy=false;el('rem-save').disabled=false}})};
 el('rem-record').onclick=()=>run(async()=>{if(busy||recording)return;const gen=generation;busy=true;el('rem-record').disabled=true;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}finally{busy=false;el('rem-record').disabled=false};if(gen!==generation){stream.getTracks().forEach(t=>t.stop());return}const chunks=[];try{recorder=new MediaRecorder(stream);recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.onstop=()=>{recording=false;el('rem-stop').disabled=false;stream?.getTracks().forEach(t=>t.stop());stream=null;el('rem-record').classList.remove('hidden');el('rem-stop').classList.add('hidden');if(gen!==generation){el('rem-save').disabled=false;return}run(async()=>{busy=true;el('rem-save').disabled=true;try{message('Transcribiendo audio…');const blob=new Blob(chunks,{type:recorder.mimeType||'audio/webm'}),fd=new FormData();fd.append('audio',blob,blob.type.includes('mp4')?'recordatorio.m4a':'recordatorio.webm');const result=await callNexoAi('transcribe',fd,true);if(gen!==generation)return;const transcript=String(result.text||'').trim();if(!transcript)throw Error('No se detectó voz');el('rem-title').value=transcript;source='voice';const inferred=inferReminderDate(transcript);el('rem-due').value=inferred||'';message(inferred?'Fecha y hora sugeridas. Confirma los datos antes de guardar.':'Audio transcrito. No pude determinar una fecha y hora inequívocas; complétalas antes de guardar.')}finally{busy=false;el('rem-save').disabled=false}})};recorder.onerror=()=>{recording=false;busy=false;stream?.getTracks().forEach(t=>t.stop());stream=null;el('rem-record').classList.remove('hidden');el('rem-stop').classList.add('hidden');el('rem-save').disabled=false;message('Error de grabación. Intenta nuevamente.')};recorder.start();recording=true;el('rem-save').disabled=true;el('rem-record').classList.add('hidden');el('rem-stop').classList.remove('hidden');message('Grabando…')}catch(e){stream.getTracks().forEach(t=>t.stop());throw e}});
 el('rem-stop').onclick=()=>{if(recorder?.state==='recording'){message('Finalizando grabación…');el('rem-stop').disabled=true;recorder.stop()}else{recording=false;el('rem-save').disabled=false;el('rem-record').classList.remove('hidden');el('rem-stop').classList.add('hidden');message('Grabación detenida. Puedes completar los datos manualmente.')}};
-const seen=new Set();
-async function checkDue(){if(polling||!state.session||document.hidden)return;polling=true;const user=state.userId;try{const data=await rows();if(!state.session||user!==state.userId)return;for(const r of data){const key=user+':'+r.id+':'+r.due_at;if(r.status==='pending'&&Date.parse(r.due_at)<=Date.now()&&!seen.has(key)){seen.add(key);toast('🔔 '+r.title)}}}catch{}finally{polling=false}}
-setInterval(checkDue,30000);document.addEventListener('visibilitychange',checkDue);
-
+function iso(value){
+  if(typeof value!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)?$/i.test(value))throw Error('Revisa la fecha del recordatorio');
+  return /(?:Z|[+-]\d\d:\d\d)$/i.test(value)?new Date(value).toISOString():utcValue(value);
+}
+function dates(proposals,question){
+  const reminders=proposals.filter(p=>['create_reminder','update_reminder'].includes(p.action));
+  if(reminders.length===1){
+    const inferred=inferReminderDate(question);
+    const p=reminders[0];
+    if(inferred&&p.payload&&(p.action==='create_reminder'||p.payload.due_at))p.payload.due_at=inferred;
+  }
+  return proposals;
+}
+async function create({title,due_at,recurrence='once',source='manual',id=crypto.randomUUID(),taskId,task_id}){
+  const payload={id,user_id:state.userId,title,due_at:iso(due_at),recurrence,status:'pending',source};
+  const task=taskId||task_id;
+  if(task&&allCards().some(card=>String(card.id)===String(task)))payload.task_id=String(task);
+  const [saved]=await api('/rest/v1/nexo_reminders',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(payload)});
+  if(saved?.id!==id||Date.parse(saved.due_at)!==Date.parse(payload.due_at))throw Error('No se pudo verificar el recordatorio');
+  return saved;
+}
 const pushButton=el('rem-push'),pushStatus=el('rem-push-status');
 const pushSupported=()=>('serviceWorker' in navigator)&&('PushManager' in window)&&('Notification' in window);
 const diagnosticText=(id,value)=>{const node=el(id);if(node)node.textContent=value};
 async function loadPushDiagnostic(){
- diagnosticText('push-diag-permission',pushSupported()?Notification.permission:'No compatible');
- diagnosticText('push-diag-connection',navigator.onLine?'En línea':'Sin conexión');
- const reg=await navigator.serviceWorker?.getRegistration();diagnosticText('push-diag-worker',reg?.active?'Activo':reg?'Registrado, esperando activación':'No registrado');
- const sub=await reg?.pushManager?.getSubscription();diagnosticText('push-diag-subscription',sub?'Suscripción local presente':'Sin suscripción');
- diagnosticText('push-diag-sent','Sin datos');diagnosticText('push-diag-received','No verificable todavía');diagnosticText('push-diag-error','Ninguno');
- if(!state.session||!sub)return;
- try{const result=await api('/functions/v1/nexo-push?action=status',{method:'POST',body:JSON.stringify({endpoint:sub.endpoint})});diagnosticText('push-diag-subscription',result.subscribed?'Activa y asociada a tu cuenta':'No registrada en el servidor');diagnosticText('push-diag-worker',result.worker?.last_completed_at?'Activo · última ejecución '+fmt(result.worker.last_completed_at):'Sin ejecución reciente confirmada');diagnosticText('push-diag-sent',result.lastDelivery?.sent_at?fmt(result.lastDelivery.sent_at):'Sin envío confirmado');diagnosticText('push-diag-received',result.lastDelivery?.received_at?fmt(result.lastDelivery.received_at):'Sin recepción confirmada');diagnosticText('push-diag-error',result.lastDelivery?.last_error||result.worker?.last_error||'Ninguno')}catch(e){diagnosticText('push-diag-error',e.message||'No se pudo consultar el servidor')}
+ const show=(key,value)=>diagnosticText('push-diag-'+key,value);
+ const user=state.userId;
+ show('permission',pushSupported()?({granted:'Concedido',denied:'Bloqueado',default:'Sin solicitar'}[Notification.permission]):'No compatible');
+ show('connection',navigator.onLine?'En línea':'Sin conexión');
+ for(const key of ['scheduler','run','next','stored','attempt','due','sent','received','shown','opened','error'])show(key,'Sin datos');
+ try{
+   const reg=await navigator.serviceWorker?.getRegistration();
+   show('worker',reg?.active?'Activo · '+(new URL(reg.active.scriptURL).searchParams.get('v')||'sin versión'):reg?'Esperando activación':'No registrado');
+   const sub=await reg?.pushManager?.getSubscription();
+   show('subscription',sub?'Suscripción local':'Sin suscripción');
+   if(!state.session)return;
+   const result=await api('/functions/v1/nexo-push?action=status',{method:'POST',body:JSON.stringify({endpoint:sub?.endpoint})});
+   if(user!==state.userId)return;
+   const d=result.lastDelivery||{},worker=result.worker||{},next=result.next?.due_at;
+   const recent=Date.parse(result.serverTime)-Date.parse(worker.last_completed_at)<90000;
+   show('subscription',result.subscribed?'Activa y asociada a tu cuenta':sub?'Sin registro en el servidor':'Sin suscripción');
+   show('scheduler',worker.last_error==='worker_failed'?'Error de ejecución':recent?'Activo · cada 30 s':'Sin ejecución reciente');
+   show('run',worker.last_completed_at?fmt(worker.last_completed_at):'No confirmada');
+   show('next',next?fmt(next):'Ninguno');
+   show('stored',next?new Date(next).toISOString():'—');
+   show('due',d.due_at?new Date(d.due_at).toISOString():'—');
+   show('attempt',d.last_attempt_at?fmt(d.last_attempt_at)+' · intento '+d.attempt_count:'Sin intentos');
+   const code=d.provider_status?' (HTTP '+d.provider_status+')':'';
+   show('sent',(d.sent_at?'Aceptado · '+fmt(d.sent_at):d.last_error?'Fallido':d.last_attempt_at?'En proceso':'Sin envío')+code);
+   show('received',d.received_at?fmt(d.received_at):'Sin confirmar');
+   show('shown',d.shown_at?fmt(d.shown_at):'Sin confirmar');
+   show('opened',d.opened_at?fmt(d.opened_at):'Sin confirmar');
+   show('error',d.display_error||d.last_error||worker.last_error||'Ninguno');
+ }catch{show('error','No se pudo consultar el estado de las notificaciones')}
 }
 async function pushState(){
+ el('rem-push-test').disabled=el('rem-push-schedule').disabled=true;
  if(!pushSupported()){pushButton.disabled=true;pushStatus.textContent='Notificaciones no disponibles. En iPhone, instala NEXO en la pantalla de inicio y ábrelo desde su icono.';return}
  if(Notification.permission==='denied'){pushButton.disabled=true;pushStatus.textContent='Permiso bloqueado. Habilítalo en los ajustes del navegador o del celular.';return}
  pushButton.disabled=false;
  const reg=await navigator.serviceWorker.getRegistration();const sub=await reg?.pushManager.getSubscription();
  const owned=!!sub&&Notification.permission==='granted'&&localStorage.getItem('nexo_push_owner')===state.userId;
- const active=owned&&!!(await api('/rest/v1/nexo_push_subscriptions?select=id&endpoint=eq.'+encodeURIComponent(sub.endpoint)+'&limit=1'))?.length;
- el('rem-push-test').disabled=!active;
+ const active=!!sub&&Notification.permission==='granted'&&!!(await api('/rest/v1/nexo_push_subscriptions?select=id&endpoint=eq.'+encodeURIComponent(sub.endpoint)+'&limit=1'))?.length;
+ if(active&&!owned)localStorage.setItem('nexo_push_owner',state.userId);
+ el('rem-push-test').disabled=el('rem-push-schedule').disabled=!active;
  if(owned&&!active){pushButton.textContent='Reparar notificaciones';pushStatus.textContent='Registro caducado. Pulsa Reparar notificaciones.';return}
  pushButton.textContent=active?'Desactivar notificaciones':'Activar notificaciones';
  pushStatus.textContent=active?'Notificaciones activadas en este dispositivo.':'Activa las alertas para recibir recordatorios en segundo plano.';
@@ -93,7 +138,7 @@ pushButton.onclick=async()=>{
  const permission=await Notification.requestPermission();if(permission!=='granted')throw Error('No se concedió el permiso de notificaciones.');
  const reg=await Promise.race([navigator.serviceWorker.ready,new Promise((_,reject)=>setTimeout(()=>reject(Error('No se pudo iniciar el servicio. Actualiza NEXO.')),10000))]);
  let sub=await reg.pushManager.getSubscription();
- if(sub&&localStorage.getItem('nexo_push_owner')===owner&&(await api('/rest/v1/nexo_push_subscriptions?select=id&endpoint=eq.'+encodeURIComponent(sub.endpoint)+'&limit=1'))?.length){await window.nexoDisablePush();await pushState();return}
+ if(sub&&localStorage.getItem('nexo_push_owner')===owner&&(await api('/rest/v1/nexo_push_subscriptions?select=id&endpoint=eq.'+encodeURIComponent(sub.endpoint)+'&limit=1'))?.length){await window.nexoDisablePush();await pushState();await loadPushDiagnostic();return}
  if(sub){await api('/rest/v1/nexo_push_subscriptions?endpoint=eq.'+encodeURIComponent(sub.endpoint),{method:'DELETE'});await sub.unsubscribe();sub=null}
  const key=await api('/functions/v1/nexo-push?action=key');
  const raw=key.publicKey.replace(/-/g,'+').replace(/_/g,'/');const bytes=Uint8Array.from(atob(raw+'='.repeat((4-raw.length%4)%4)),c=>c.charCodeAt(0));
@@ -111,7 +156,56 @@ el('rem-push-test').onclick=async()=>{const btn=el('rem-push-test');btn.disabled
 el('rem-push-refresh').onclick=()=>void loadPushDiagnostic();
 const originalOpen=el('rem-open').onclick;
 el('rem-open').onclick=()=>{originalOpen();pushState().then(loadPushDiagnostic).catch(()=>{pushStatus.textContent='No se pudo comprobar el estado de las alertas.'})};
-if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='NEXO_REMINDER_OPEN'&&state.session&&!dialog.open)el('rem-open').click()});
-if(new URLSearchParams(location.search).get('reminders')==='1'){let tries=0;const timer=setInterval(()=>{if(state.session&&!el('app').classList.contains('hidden')){clearInterval(timer);if(!dialog.open)el('rem-open').click()}else if(++tries>=60)clearInterval(timer)},500)}
-
+el('more-notifications').onclick=()=>{
+  el('rem-push-diagnostic').open=true;
+  el('rem-open').click();
+};
+el('rem-push-schedule').onclick=async event=>{
+ const btn=event.currentTarget;
+ btn.disabled=true;
+ try{
+   const saved=await create({title:'Prueba de notificación en 2 minutos',due_at:new Date(Date.now()+120000).toISOString()});
+   pushStatus.textContent='Programada para '+fmt(saved.due_at)+' (Bolivia). Ya puedes bloquear el celular.';
+   await Promise.allSettled([render(),loadReminders(),loadPushDiagnostic()]);
+ }catch{pushStatus.textContent='No se pudo confirmar la prueba. Revisa Recordatorios antes de repetirla.'}
+ finally{btn.disabled=false}
+};
+el('reminder-title').addEventListener('blur',()=>{
+  if(state.reminder)return;
+  const date=inferReminderDate(el('reminder-title').value);
+  if(date)el('reminder-due').value=date;
+});
+el('reminder-task').onclick=()=>{
+ const matches=allCards().filter(card=>String(card.id)===String(state.reminder?.task_id));
+ if(matches.length!==1)return toast('La tarea vinculada no está disponible en tus tableros.');
+ const board=boardById(matches[0]._boardId);
+ const card=board?.snapshot?.boardCards?.find(item=>item.id===matches[0].id);
+ if(!card)return;
+ el('reminder-dialog').close();
+ state.board=board;state.role=board.myRole;state.view='board';
+ setMobileView('boards');openTask(card);
+};
+let pending=new URLSearchParams(location.search).get('reminders'),started=false;
+async function followNotification(){
+ if(!pending||!started||!state.session||el('app').classList.contains('hidden'))return;
+ const id=pending,user=state.userId;
+ if(id!=='1'&&!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)){pending=null;return}
+ try{
+   const rows=id==='1'?[]:await api('/rest/v1/nexo_reminders?select=*&id=eq.'+id+'&user_id=eq.'+user);
+   if(user!==state.userId||pending!==id)return;
+   pending=null;
+   const url=new URL(location.href);url.searchParams.delete('reminders');history.replaceState(history.state,'',url);
+   if(dialog.open&&!busy&&!recording&&form.classList.contains('hidden'))dialog.close();
+   setMobileView('reminders');
+   if(rows[0]&&el('reminder-dialog').open)toast('Termina de editar para abrir otro recordatorio.');
+   else if(rows[0])openReminder(rows[0]);
+   else if(id!=='1')toast('El recordatorio ya no está disponible.');
+ }catch{toast('No se pudo abrir el recordatorio. Comprueba la conexión.')}
+}
+window.nexoReminders={create,iso,dates,localValue,ready(){started=true;void followNotification()}};
+window.addEventListener('online',()=>void followNotification());
+navigator.serviceWorker?.addEventListener('message',event=>{
+ if(event.data?.type!=='NEXO_REMINDER_OPEN')return;
+ pending=event.data.id||'1';void followNotification();
+});
 })();
