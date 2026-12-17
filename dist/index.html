@@ -32,7 +32,7 @@
     <header class="topbar">
       <button id="menu-btn" class="icon-btn" aria-label="Abrir tableros">☰</button>
       <div><span class="logo">N</span><strong>NEXO</strong></div>
-      <div class="top-actions"><button id="manual-task-btn" class="voice-task-btn" type="button">＋ Tarea</button><button id="voice-task-btn" class="voice-task-btn" type="button">🎙 Tarea</button><button id="record-btn" class="record-btn" type="button">● Grabar reunión</button><button id="sync-btn" class="icon-btn" aria-label="Sincronizar">↻</button></div>
+      <div class="top-actions"><button id="manual-task-btn" class="voice-task-btn" type="button">＋ Tarea</button><button id="voice-task-btn" class="voice-task-btn" type="button">🎙 Tarea</button><button id="history-open" type="button" class="secondary">Reuniones</button><button id="sync-btn" class="icon-btn" aria-label="Sincronizar">↻</button></div>
     </header>
 
     <aside id="drawer" class="drawer">
@@ -71,7 +71,11 @@
       <form id="ai-compose" class="ai-compose"><select id="ai-depth" aria-label="Nivel de análisis"><option value="auto">Automático</option><option value="fast">Rápido</option><option value="deep">Profundo</option></select><textarea id="ai-input" rows="1" maxlength="4000" placeholder="Pregúntale a NEXO…"></textarea><button id="ai-mic" type="button" aria-label="Dictar">🎙</button><button id="ai-send" type="submit" aria-label="Enviar">↑</button><button id="ai-stop" type="button" class="hidden" aria-label="Detener">■</button></form>
     </section>
     <section id="reminders-screen" class="content mobile-screen hidden"><div class="mobile-title"><p class="eyebrow">SINCRONIZADOS</p><h2>Recordatorios</h2><button id="new-reminder" class="primary" type="button">＋ Nuevo</button></div><div id="reminders-list" class="reminders-list"></div></section>
-    <section id="more-screen" class="content mobile-screen hidden"><div class="mobile-title"><p class="eyebrow">NEXO MOBILE</p><h2>Más</h2></div><div class="settings-card"><strong>Versión instalada</strong><span>0.43.0.4</span><p id="sync-detail">Esperando sincronización</p><p id="sync-health">Conexión: comprobando · Pendientes: 0 · Errores: 0</p><label><input id="voice-auto-send" type="checkbox"> Enviar automáticamente después de transcribir</label><button id="more-notifications" type="button" class="secondary">Notificaciones</button><button id="more-sync" class="secondary" type="button">Sincronizar ahora</button><button id="more-logout" class="secondary danger" type="button">Cerrar sesión</button></div></section>
+    <section id="meetings-screen" class="content mobile-screen hidden">
+      <div class="mobile-title"><p class="eyebrow">HISTORIAL</p><h2>Reuniones</h2></div>
+      <div id="history-meetings"></div>
+    </section>
+    <section id="more-screen" class="content mobile-screen hidden"><div class="mobile-title"><p class="eyebrow">NEXO MOBILE</p><h2>Más</h2></div><div class="settings-card"><strong>Versión instalada</strong><span>0.43.1</span><p id="sync-detail">Esperando sincronización</p><p id="sync-health">Conexión: comprobando · Pendientes: 0 · Errores: 0</p><label><input id="voice-auto-send" type="checkbox"> Enviar automáticamente después de transcribir</label><button id="more-notifications" type="button" class="secondary">Notificaciones</button><button id="more-sync" class="secondary" type="button">Sincronizar ahora</button><details id="history-settings"><summary>Sincronización de IA y reuniones</summary><p id="history-diagnostic" aria-live="polite"></p><button id="history-retry" type="button" class="secondary">Reintentar historial</button></details><button id="more-logout" class="secondary danger" type="button">Cerrar sesión</button></div></section>
     <nav id="bottom-nav" class="bottom-nav" aria-label="Navegación principal"><button data-view="home" class="active"><span>⌂</span>Inicio</button><button data-view="ai"><span>N</span>NEXO IA</button><button data-view="boards"><span>▦</span>Tableros</button><button data-view="reminders"><span>◷</span>Recordatorios</button><button data-view="more"><span>•••</span>Más</button></nav>
   </main>
 
@@ -152,7 +156,8 @@
 <dt>Toque en la notificación</dt><dd id="push-diag-opened">Sin datos</dd>
 <dt>Error</dt><dd id="push-diag-error">Sin datos</dd></dl><button id="rem-push-refresh" type="button" class="secondary">Actualizar diagnóstico</button></details><div id="rem-list"></div><form id="rem-form" class="hidden"><label>Recordatorio<textarea id="rem-title" maxlength="2000" required rows="2"></textarea></label><div class="record-actions"><button id="rem-record" type="button" class="secondary">🎙 Grabar</button><button id="rem-stop" type="button" class="secondary hidden">Detener y transcribir</button></div><label>Fecha y hora (Bolivia)<input id="rem-due" type="datetime-local" step="1" required></label><label>Repetición<select id="rem-repeat"><option value="once">No repetir</option><option value="daily">Diaria</option><option value="weekly">Semanal</option><option value="monthly">Mensual</option></select></label><button id="rem-save" type="submit" class="primary">Guardar recordatorio</button></form><p id="rem-status" role="status" aria-live="polite"></p></dialog>
   <datalist id="areas"></datalist><datalist id="people"></datalist>
-  <script src="app.js?v=4304" defer></script>
-  <script src="reminders.js?v=4304" defer></script>
+  <script src="history.js?v=4310" defer></script>
+  <script src="app.js?v=4310" defer></script>
+  <script src="reminders.js?v=4310" defer></script>
 </body>
 </html>

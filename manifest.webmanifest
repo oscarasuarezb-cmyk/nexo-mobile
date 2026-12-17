@@ -1,7 +1,7 @@
 {
   "name": "NEXO",
   "short_name": "NEXO",
-  "description": "NEXO Mobile 0.43.0.4 con recordatorios programados y diagnóstico de notificaciones.",
+  "description": "NEXO Mobile 0.43.1 con conversaciones y reuniones sincronizadas.",
   "id": "/nexo-mobile/",
   "start_url": "/nexo-mobile/?source=pwa",
   "scope": "/nexo-mobile/",
