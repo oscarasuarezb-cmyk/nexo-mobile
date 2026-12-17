@@ -19,7 +19,7 @@ return {uid,pages,boards}
 test('V43.2 identical domain in PWA, mirror and server, no privileged keys',()=>{
  for(const f of ['executive-domain.js','executive.js','report-files.js']){
    assert.equal(read(f),read('dist/'+f))
-   assert.ok(read('sw.js').includes(f+'?v=4320'))
+   assert.ok(read('sw.js').includes(f+'?v=4321'))
    assert.doesNotMatch(read(f),/service_role|OPENAI_API_KEY|sk-proj-|console\./)
  }
  assert.equal(read('executive-domain.js'),read('supabase/functions/_shared/executive-domain.js'))

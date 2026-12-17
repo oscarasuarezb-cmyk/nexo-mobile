@@ -9,7 +9,7 @@ globalThis.ReportFiles=(()=>{
   return ['Corte '+s.today,(f.from||'Inicio')+' a '+(f.to||'último registro'),...values.length?values:['Sin filtros']].join('  |  ')
  }
  function rows(r,decisions){
-  const s=r.snapshot,lines=[[r.name],['Generado',new Date(r.createdAt).toLocaleString('es-BO',{timeZone:'America/La_Paz'})+' · Bolivia'],['Alcance',scope(r)],['Indicadores'],...metrics(r),['Informe'],['',r.content],['',r.analysis]]
+  const s=r.snapshot,lines=[[r.name],['Generado',new Date(r.createdAt).toLocaleString('es-BO',{timeZone:'America/La_Paz'})+' · Bolivia'],['Alcance',scope(r)],...(s.legacy?[['','Histórico sin listas de detalle en origen.']]:[]),['Indicadores'],...metrics(r),['Informe'],['',r.content],['',r.analysis]]
   const groups={areas:'Área',people:'Responsable',priorities:'Prioridad',types:'Tipo',statuses:'Estado'}
   for(const [k,title] of Object.entries(groups)){
    if(!s.groups[k]?.length)continue

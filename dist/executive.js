@@ -4,8 +4,9 @@ const Executive432=(()=>{
  const labels={total:'Total',active:'Activas',overdue:'Vencidas',pending:'Sin empezar',progress:'En curso',completed:'Completadas',archived:'Archivadas',dueSoon:'Próximos 7 días',urgentPending:'Urgentes activas',highOverdue:'Vencidas altas o urgentes',withoutOwner:'Sin responsable',completionRate:'Cumplimiento',overdueRate:'Tasa de atraso',estimatedHours:'Horas estimadas',activeEstimatedHours:'Horas activas'}
  const dimensions={boardIds:'Tablero o subtablero',areas:'Área',people:'Responsable',priorities:'Prioridad',statuses:'Estado',types:'Tipo'}
  const fields={priority:'Prioridad',dueDate:'Vencimiento',responsible:'Responsable'}
- const display=(k,v)=>k==='statuses'?domain.DASHBOARD_STATUS[v]||v:k==='boardIds'?all?.dashboard.options.boards.find(b=>b.id===v)?.path||v:v
+ const display=(k,v)=>facets[k]?.[v]|| (k==='statuses'?domain.DASHBOARD_STATUS[v]||v:k==='boardIds'?all?.dashboard.options.boards.find(b=>b.id===v)?.path||v:v)
  const blank=()=>({reports:{},actions:{},cursor:0})
+ let alertFilters={},lastAttempt=0
  let uid='',db=blank(),all,view,filters={},tab='summary',focused='',detail=null,syncing=false,generating=false,editor,checked=0,syncError='',aiError='',exportError='',deciding=false
  const own=id=>Boolean(id&&state.userId===id&&uid===id&&state.session)
  const root=()=>document.getElementById('exec-body')
@@ -31,11 +32,11 @@ const Executive432=(()=>{
   const node=$('#exec-diagnostic')
   if(!node)return
   node.textContent=[navigator.onLine?'En línea':'Sin conexión','Indicadores · '+when(checked),'Historial · '+when(db.success),
-    Object.keys(db.reports).length+' informes · '+(syncing?'Actualizando':syncError||(!checked?'Pendiente':'Último corte guardado')),
+    'Último intento · '+when(lastAttempt),'Remotos verificados · '+(db.remote??'Sin verificar')+' · Solicitudes pendientes '+Number(!!db.pending),Object.keys(db.reports).length+' informes locales · '+(syncing?'Actualizando':syncError||(!checked?'Pendiente':'Último corte guardado')),
     'IA · '+(generating?'Generando':db.pending?'Solicitud por verificar':aiError||'Disponible con conexión'),'Exportación · '+(exportError||'Local')].join('\n')
  }
  function reset(){
-   uid='';db=blank();checked=0;all=view=detail=editor=null;tab='summary';filters={};focused=syncError=aiError=exportError=''
+   uid='';db=blank();checked=0;alertFilters={};lastAttempt=0;all=view=detail=editor=null;tab='summary';filters={};focused=syncError=aiError=exportError=''
    syncing=generating=deciding=false;root()?.replaceChildren();$('#exec-diagnostic')?.replaceChildren()
  }
  function compute(){
@@ -44,11 +45,53 @@ const Executive432=(()=>{
    all=domain.calculate(args)
    view=Object.keys(filters).length?domain.calculate({...args,filters}):all
  }
- async function refreshData(reload=true){
+ // Repair missing IDs even when an older client advanced its cursor past them.
+ async function reconcile(id,repair){
+   const ingest=rows=>{
+    if(!own(id))throw Error()
+    for(const r of [...rows].sort((a,b)=>a.rev-b.rev)){
+      if(r.kind==='report'){
+       if(r.body?.id!==r.id||!r.body.snapshot?.indicators||!Array.isArray(r.body.actions))throw Error()
+       db.reports[r.id]=r.body
+      }
+      if(r.kind==='action')db.actions[r.id]=r.body
+      if(r.kind==='rules'&&r.rev>=(db.ruleRev||0)){db.rules=r.body;db.ruleRev=r.rev}
+      db.cursor=Math.max(db.cursor,r.rev)
+    }
+   }
+   const base='/rest/v1/nexo_reports?kind=in.(rules,report,action)&order=rev.asc'
+   if(repair||!db.verified){
+    let cursor=0,total=0
+    for(;;){
+     const index=await api(base+'&select=id,kind,rev&limit=500&rev=gt.'+cursor)
+     if(!own(id))return
+     total+=index.filter(r=>r.kind==='report').length
+     const missing=index.filter(r=>r.kind==='rules'?r.rev!==(db.ruleRev||0):r.kind==='report'?!db.reports[r.id]:!db.actions[r.id])
+     while(missing.length){
+       const want=missing.splice(0,8)
+       const rows=await api(base+'&select=id,body,kind,rev&rev=in.('+want.map(r=>r.rev).join(',')+')')
+       if(rows.length!==want.length)throw Error()
+       ingest(rows)
+     }
+     if(index.length<500)break
+     cursor=index.at(-1).rev
+    }
+    db.remote=total;db.verified=true
+   }
+   for(;;){
+    const records=await api(base+'&select=id,body,kind,rev&limit=8&rev=gt.'+db.cursor)
+    ingest(records)
+    if(records.length<8)break
+   }
+   if(db.reports[db.pending]){delete db.pending;aiError=''}
+   db.success=Date.now()
+   await cache(id,db)
+ }
+ async function refreshData(reload=true,repair=true){
   if(syncing||!state.session||!state.userId)return
   const id=state.userId
   if(uid!==id){reset();uid=id}
-  syncing=true;diagnostic()
+  syncing=true;lastAttempt=Date.now();diagnostic()
   try{
    if(!db.loaded){
     const copy=await cache(id)
@@ -57,6 +100,8 @@ const Executive432=(()=>{
    }
    compute();render()
    if(!navigator.onLine)throw Error()
+   await reconcile(id,repair)
+   if(!own(id))return
    if(reload){
     const current=await api('/rest/v1/nexo_shared_boards?select=id,version,nexo_board_members!inner(user_id)&nexo_board_members.user_id=eq.'+id)
     const spaces=await api('/rest/v1/nexo_workspaces?select=version&user_id=eq.'+id)
@@ -65,41 +110,28 @@ const Executive432=(()=>{
    }
    if(!own(id))return
    const verified=Boolean(state.workspace&&await History431.sync(true))
-   for(let n=0;n<30;n++){
-    if(!own(id))return
-    const records=await api('/rest/v1/nexo_reports?select=id,body,kind,rev&kind=in.(rules,report,action)&order=rev.asc&limit=8&rev=gt.'+db.cursor)
-    if(!own(id))return
-    for(const r of records){
-     if(r.kind==='report')db.reports[r.id]=r.body
-     if(r.kind==='action')db.actions[r.id]=r.body
-     if(r.kind==='rules')db.rules=r.body
-     db.cursor=r.rev
-    }
-    if(records.length<8)break
-    if(n===29)throw Error()
-   }
-   if(db.reports[db.pending]){delete db.pending;aiError=''}
-   checked=verified?Date.now():0;db.success=Date.now();syncError=verified?'':'Tableros o reuniones pendientes'
-   await cache(id,db)
+   checked=verified?Date.now():0;syncError=verified?'':'Tableros o reuniones pendientes'
   }catch{if(own(id))syncError='Actualización pendiente · Reintentar'}
   finally{if(own(id)){syncing=false;compute();render();diagnostic()}}
  }
  const ready=()=>own(uid)&&navigator.onLine&&checked&&!syncError&&!syncing&&!view?.repeated.length
  function selectedText(){
-   return Object.entries(filters).flatMap(([k,arr])=>Array.isArray(arr)?arr.map(v=>display(k,v)):arr?[arr]:[]).join(' · ')
+   return Object.entries(tab==='alerts'?{...filters,...alertFilters}:filters).flatMap(([k,arr])=>Array.isArray(arr)?arr.map(v=>display(k,v)):arr?[arr]:[]).join(' · ')
  }
  function filterUI(host){
    const section=el(host,'details','','ex-filters'),title=selectedText()
    el(section,'summary',title?'Filtros · '+title:'Filtros · Todos los tableros')
    const form=el(section,'form'),options=all.dashboard.options
-   for(const [k,name] of Object.entries(dimensions)){
-    const list=k==='boardIds'?options.boards.map(b=>b.id):k==='priorities'?options.priorities:k==='statuses'?Object.keys(domain.DASHBOARD_STATUS):options[k]
+   const keys=tab==='alerts'?{alertTypes:'Categoría de alerta',importance:'Importancia',states:'Estado de alerta',...dimensions,statuses:'Estado de tarea',types:'Tipo de tarea'}:dimensions
+   if(tab==='alerts')el(form,'small','El período filtra la detección de la alerta, como en Desktop.')
+   for(const [k,name] of Object.entries(keys)){
+    const list=facets[k]?Object.keys(facets[k]):k==='boardIds'?options.boards.map(b=>b.id):k==='priorities'?options.priorities:k==='statuses'?Object.keys(domain.DASHBOARD_STATUS):options[k]
     if(!list.length)continue
     const box=el(form,'details')
-    el(box,'summary',name+(filters[k]?.length?' ('+filters[k].length+')':''))
+    el(box,'summary',name+((alertFilters[k]||filters[k])?.length?' ('+(alertFilters[k]||filters[k]).length+')':''))
     for(const v of list){
       const label=el(box,'label'),input=el(label,'input')
-      input.type='checkbox';input.name=k;input.value=v;input.checked=!!filters[k]?.includes(v)
+      input.type='checkbox';input.name=k;input.value=v;input.checked=!!(alertFilters[k]||filters[k])?.includes(v)
       el(label,'span',display(k,v))
     }
    }
@@ -110,7 +142,7 @@ const Executive432=(()=>{
      input.name=key;input.type='date';input.value=filters[key]||''
    }
    const buttons=el(form,'div','','ex-row')
-   button(buttons,'Limpiar',()=>{filters={};detail=null;focused='';compute();render()})
+   button(buttons,'Limpiar',()=>{filters={};alertFilters={};detail=null;focused='';compute();render()})
    el(buttons,'button','Aplicar','primary').type='submit'
    form.onsubmit=e=>{
      e.preventDefault()
@@ -118,6 +150,7 @@ const Executive432=(()=>{
      for(const k in dimensions)if(values.has(k))f[k]=values.getAll(k)
      for(const k of ['from','to'])if(values.get(k))f[k]=values.get(k)
      if(f.from&&f.to&&f.from>f.to)return toast('Revisa las fechas')
+     if(tab==='alerts')alertFilters=Object.fromEntries(Object.keys(facets).filter(k=>values.has(k)).map(k=>[k,values.getAll(k)]))
      filters=f;focused='';detail=null;compute();render()
    }
  }
@@ -190,23 +223,58 @@ const Executive432=(()=>{
    }
   }
  }
+ // The desktop list filters alerts by their detection date and associated records,
+ // independently from the dashboard's due/start/creation period.
+ const facets={alertTypes:{overdue:'Tarea vencida',due_soon:'Próximo vencimiento',stale:'Sin avances',old_task:'Antigua · historial insuficiente',capacity:'Capacidad',quality:'Calidad de información',commitment:'Compromiso',daily_summary:'Resumen diario',weekly_summary:'Resumen semanal'},importance:{critical:'Crítica',preventive:'Preventiva',informative:'Informativa'},states:{pending:'Pendiente',reviewed:'Revisada',snoozed:'Pospuesta',dismissed:'Descartada'}}
+ function alertRows(source,rules={},f={},selected=[]){
+   const meta=new Map(rules.states||[]),ids=new Set(selected.map(t=>t.id))
+   const rank={critical:0,preventive:1,informative:2}
+   const allows=(k,x)=>!f[k]?.length||f[k].includes(x)
+   return [...source,...(rules.summaries||[])].map(a=>{
+    const old=meta.get(a.key)
+    return {...a,detectedAt:old?.detectedAt||'',ordinal:old?.ordinal??Number.MAX_SAFE_INTEGER}
+   }).filter(a=>{
+    const date=a.detectedAt.slice(0,10)
+    if(a.state==='resolved'||!allows('alertTypes',a.type)||!allows('importance',a.importance)||!allows('states',a.state))return false
+    if((f.from&&date<f.from)||(f.to&&(!date||date>f.to)))return false
+    if(f.areas?.length&&!a.records.some(r=>allows('areas',r.area)))return false
+    if(f.people?.length&&!a.records.some(r=>allows('people',r.responsible)))return false
+    if(f.boardIds?.length&&!a.records.some(r=>allows('boardIds',r.pageId)||allows('boardIds',r.boardId)))return false
+    if((f.statuses?.length||f.priorities?.length||f.types?.length)&&!a.records.some(r=>ids.has(r.kind==='task'?r.id:r.cardId)))return false
+    return true
+   }).sort((a,b)=>rank[a.importance]-rank[b.importance]||b.updatedAt.localeCompare(a.updatedAt)||a.ordinal-b.ordinal)
+ }
  function alerts(host){
-   const tasks=new Map(view.dashboard.tasks.map(t=>[t.id,t])),grouped=new Map(),rest=[]
-   for(const a of view.alerts){
-     const linked=a.records.filter(r=>r.kind==='task'&&tasks.has(r.id))
-     if(!linked.length){rest.push(a);continue}
-     for(const r of linked){
-       const row=grouped.get(r.id)||{task:tasks.get(r.id),reasons:[]}
-       row.reasons.push((a.importance==='critical'?'Crítica':a.importance==='preventive'?'Preventiva':'Informativa')+' · '+a.description+(a.state!=='pending'?' ('+a.state+')':''))
-       grouped.set(r.id,row)
+   const tasks=new Map(all.dashboard.tasks.map(t=>[t.id,t]))
+   const selected=all.dashboard.tasks.filter(t=>(!filters.statuses?.length||filters.statuses.includes(t.statusKey))&&(!filters.priorities?.length||filters.priorities.includes(t.priority))&&(!filters.types?.length||filters.types.includes(t.taskType)))
+   const shown=alertRows(all.alerts,db.rules,{...filters,...alertFilters},selected)
+   const unique=new Set(shown.flatMap(a=>a.records.filter(r=>r.kind==='task').map(r=>r.id)))
+   const pending=[...all.alerts,...(db.rules?.summaries||[])].filter(a=>a.state==='pending')
+   el(host,'h3',pending.length+' pendientes en total')
+   el(host,'small',['critical','preventive','informative'].map((k,i)=>['Críticas','Preventivas','Informativas'][i]+' '+pending.filter(a=>a.importance===k).length).join(' · '))
+   el(host,'strong',shown.length+' alertas visibles · '+unique.size+' tareas únicas')
+   const counts=el(host,'details','','ex-group')
+   el(counts,'summary','Por categoría y estado')
+   for(const [k,label] of Object.entries(facets.alertTypes)){
+     const rows=shown.filter(a=>a.type===k)
+     if(rows.length)el(counts,'p',label+' · '+rows.length+' ('+rows.filter(a=>a.state==='pending').length+' pendientes)')
+   }
+   if(!shown.length)el(host,'p','No hay alertas que coincidan con los filtros.','muted')
+   for(const a of shown){
+     const first=a.records[0],task=first?.kind==='task'?tasks.get(first.id):null
+     const box=task?button(host,'',()=>edit(task),'ex-task'):el(host,'section','','ex-task')
+     el(box,'small',[facets.importance[a.importance],facets.alertTypes[a.type],facets.states[a.state]].join(' · '),'ex-reason')
+     el(box,'strong',task?.title||first?.taskTitle||first?.title||facets.alertTypes[a.type])
+     el(box,'span',a.description,'ex-description')
+     if(task)el(box,'span',[task.status,task.priority,task.dueDate||'Sin fecha'].join(' · '))
+     if(first)el(box,'small',[first.responsible,first.area,first.board].filter(Boolean).join(' · '))
+     if(a.detectedAt)el(box,'small','Detectada · '+when(a.detectedAt))
+     if(a.records.length>1){
+       const more=el(host,'details','','ex-group');el(more,'summary',a.records.length+' registros asociados')
+       taskList(more,a.records.filter(r=>r.kind==='task'&&tasks.has(r.id)).map(r=>({task:tasks.get(r.id)})))
      }
    }
-   el(host,'h3',grouped.size+' tareas con alertas')
-   taskList(host,[...grouped.values()])
-   if(rest.length)el(host,'h3','Compromisos y capacidad')
-   for(const item of rest)el(host,'p',item.description,'ex-task')
  }
-
  async function generate(){
    if(!ready()||generating||!own(uid))return
    const owner=uid,id=crypto.randomUUID(),selected=structuredClone(filters)
@@ -285,6 +353,7 @@ const Executive432=(()=>{
     button(host,'‹ Historial',()=>{focused='';render()})
     el(host,'h3',r.name);el(host,'small','Copia histórica · '+when(r.createdAt))
     el(host,'p',ReportFiles.scope(r),'muted')
+    if(r.snapshot.legacy)el(host,'p','Informe anterior de Desktop. Se conservaron las cifras y el texto originales. No se guardaron listas de detalle.','muted')
     exportsUI(host,r)
     const metrics=el(host,'details','','ex-group');el(metrics,'summary','Indicadores al generar')
     for(const [k,v] of ReportFiles.metrics(r))el(metrics,'p',k+' · '+v)
@@ -304,7 +373,7 @@ const Executive432=(()=>{
     el(host,'p','Hay una solicitud sin confirmar. Actualiza el historial. Una nueva generación puede tener coste.')
     button(host,'Descartar aviso y permitir otra solicitud',()=>{delete db.pending;aiError='';render()}).disabled=!ready()
    }else button(host,generating?'Generando…':'Generar informe IA',generate,'primary').disabled=!ready()||generating||!view||!view.snapshot.tasks.length&&!view.snapshot.meetings.length
-   const rows=Object.values(db.reports).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt))
+   const rows=Object.values(db.reports).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)||a.id.localeCompare(b.id))
    el(host,'h3','Historial · '+rows.length)
    if(!rows.length)el(host,'p','Aquí verás los informes guardados en Mobile y Desktop.','muted')
    for(const r of rows){
@@ -330,7 +399,7 @@ const Executive432=(()=>{
    if(tab==='reports')reports(h)
    else if(tab==='summary')summary(h)
    else{
-    if(!db.rules)el(h,'p','Reglas predeterminadas hasta sincronizar con Desktop.','muted')
+    if(!db.rules?.states||!db.rules?.format)el(h,'p','Estados y fechas pendientes de Desktop actualizado. Los conteos son provisionales.','muted')
     alerts(h)
    }
  }
@@ -338,11 +407,11 @@ const Executive432=(()=>{
    $('#exec-open').onclick=()=>{setMobileView('executive');tab='summary';detail=null;focused='';render();void refreshData()}
    $('#exec-retry').onclick=()=>void refreshData()
    $('#task-dialog').addEventListener('close',()=>{if(editor){editor=null;void refreshData()}})
-   const update=()=>{if(state.mobileView==='executive'&&!editor&&!generating&&!deciding&&!document.hidden&&!root().contains(document.activeElement))void refreshData()}
+   const update=()=>{if(state.mobileView==='executive'&&!editor&&!generating&&!deciding&&!document.hidden&&!root().contains(document.activeElement))void refreshData(true,false)}
    window.addEventListener('online',()=>{if(uid)void refreshData()})
    window.addEventListener('offline',()=>{checked=0;render();diagnostic()})
    document.addEventListener('visibilitychange',update)
    setInterval(()=>{if(checked&&Date.now()-checked>90000&&!root().querySelector('details[open]'))update()},60000)
  }
- return {install,reset,draft,assertVersion,diagnostic}
+ return {install,reset,draft,assertVersion,diagnostic,alertRows,start:()=>refreshData(false)}
 })()
