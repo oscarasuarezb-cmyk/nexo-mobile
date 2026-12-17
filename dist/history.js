@@ -168,6 +168,7 @@ const History431=(()=>{
    await storage(uid,data)
    own(uid)
    if(changed&&epoch===generation&&!state.aiBusy){
+     renderBoardList()
      state.conversations=merged
      state.conversation=merged.find(c=>c.id===state.conversation?.id)||merged[0]||null
      if(state.mobileView==='ai')renderAi()
@@ -191,12 +192,12 @@ const History431=(()=>{
    if(!uid||!state.session)return
    const data=await storage(uid)
    if(state.userId!==uid||!state.session)return
-   mirror=data||empty();user=uid;next=0;diagnostics();void sync(true)
+   mirror=data||empty();user=uid;next=0;renderBoardList();diagnostics();void sync(true)
  }
  function reset(){
    generation++;user='';mirror=empty();activeMeeting='';editing=false
    state.conversation=null;state.conversations=[]
-   for(const id of ['ai-conversations','ai-messages','history-meetings','history-diagnostic','ai-title'])$('#'+id)?.replaceChildren()
+   for(const id of ['ai-conversations','ai-messages','history-meetings','history-diagnostic','ai-title','board-list'])$('#'+id)?.replaceChildren()
  }
  async function reserve(p){
    if(p.remote||p.status!=='pending'||state.aiBusy||!navigator.onLine)return false
@@ -221,6 +222,46 @@ const History431=(()=>{
  }
  function card(tag,text,host,cls=''){
    const node=document.createElement(tag);node.className=cls;node.textContent=text;host.append(node);return node
+ }
+ // Membership comes from Desktop's assignments, never from meeting names.
+ function drawerGroups(groups,meetings,assignment){
+   const ordered=groups.slice().sort((a,b)=>a.body.position-b.body.position)
+   const buckets=new Map(ordered.map(g=>[g.id,{id:g.id,name:g.body.name,items:[]}]))
+   const loose={id:'',name:'Sin grupo',items:[]}
+   const pending=[]
+   for(const m of meetings.slice().sort((a,b)=>Date.parse(b.body.createdAt)-Date.parse(a.body.createdAt))){
+     const a=assignment(m.id)
+     if(!a){pending.push(m);continue}
+     const bucket=a.groupId?buckets.get(a.groupId):loose
+     if(bucket)bucket.items.push(m)
+     else pending.push(m)
+   }
+   const sections=[...buckets.values()]
+   if(loose.items.length)sections.push(loose)
+   return {sections,pending}
+ }
+ function drawGroups(host,opened){
+   card('div','GRUPOS DE REUNIONES',host,'drawer-section')
+   const {sections,pending}=drawerGroups(list('group'),list('meeting'),id=>body('assignment',id))
+   for(const g of sections){
+     const box=card('details','',host,'drawer-meetings')
+     box.dataset.groupId=g.id
+     box.open=opened.has(g.id)
+     const summary=card('summary','',box)
+     card('span',g.name,summary)
+     card('small',String(g.items.length),summary)
+     for(const {id,body:m} of g.items){
+       const button=card('button',body('name',id)?.title||'Reunión',box,'board-item')
+       button.type='button'
+       if(m.archived)card('small','Archivada',button)
+       button.onclick=()=>{closeDrawer();setMobileView('meetings');void detail(id)}
+     }
+     if(!g.items.length)card('small','Sin reuniones',box)
+   }
+   if(pending.length||!sections.length)card('small',pending.length||!mirror.success?'Esperando sincronización de reuniones…':'Sin reuniones',host,'muted')
+ }
+ function meetingIds(){
+   return new Set([...list('meeting').map(m=>m.id),...(state.workspace?.snapshot?.meetings||[]).map(m=>String(m.pageId||m.id))])
  }
  function renderMeetings(){
    activeMeeting='';editing=false
@@ -283,7 +324,7 @@ const History431=(()=>{
        }
        if(input.value.trim()!==initial)queue('name',{title:input.value.trim()+' | '+date})
        if(group.value)queue('assignment',{manual:true,groupId:group.value})
-       dirty();await storage(user,mirror);await detail(id);void sync(true)
+       dirty();renderBoardList();await storage(user,mirror);await detail(id);void sync(true)
      }
    }
    const labels={notes:'Resumen e informes',transcript:'Transcripción',segments:'Segmentos y tiempos'}
@@ -328,5 +369,5 @@ const History431=(()=>{
    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void sync()})
    setInterval(()=>{if(!document.hidden)void sync()},20000)
  }
- return {start,install,reset,sync,dirty,reserve,proposal,project,merge,section}
+ return {start,install,reset,sync,dirty,reserve,proposal,project,merge,section,drawGroups,drawerGroups,meetingIds}
 })()

@@ -1,7 +1,7 @@
 {
   "name": "NEXO",
   "short_name": "NEXO",
-  "description": "NEXO Mobile 0.43.1 con conversaciones y reuniones sincronizadas.",
+  "description": "NEXO Mobile 0.43.1.1 con conversaciones y reuniones sincronizadas.",
   "id": "/nexo-mobile/",
   "start_url": "/nexo-mobile/?source=pwa",
   "scope": "/nexo-mobile/",

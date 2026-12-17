@@ -39,7 +39,7 @@ test('el contexto usa la referencia autorizada aunque el título de la tarea hay
  assert.equal(moveProposal('Mueve esta tarea',[],[],history).proposals.length,0)
 })
 test('la instalación incluye el módulo, no expone credenciales ni ejecuta herramientas al importar',()=>{
- assert.equal(source,read('dist/history.js'));assert.match(read('sw.js'),/history.js\?v=4310/)
+ assert.equal(source,read('dist/history.js'));assert.match(read('sw.js'),/history.js\?v=4311/)
  assert.match(read('index.html'),/id="history-open"/)
  assert.doesNotMatch(source,/service_role|private_key|executeTask|confirmProposal|\.filePath/)
  assert.doesNotMatch(read('index.html'),/id="record-btn"/)
