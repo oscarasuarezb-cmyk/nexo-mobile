@@ -9,9 +9,9 @@ test('la navegación móvil expone sólo los cinco accesos solicitados',async()=
   for(const view of ['home','ai','boards','reminders','more'])assert.match(nav,new RegExp(`data-view="${view}"`));
   assert.equal((nav.match(/data-view=/g)||[]).length,5);
 });
-test('la PWA y los recursos se versionan como 0.43.1.1',async()=>{
+test('la PWA y los recursos se versionan como 0.43.2',async()=>{
   const [html,sw,pkg]=await Promise.all([read('dist/index.html'),read('dist/sw.js'),read('package.json')]);
-  assert.match(html,/app\.js\?v=4311/);assert.match(sw,/nexo-mobile-v4311/);assert.equal(JSON.parse(pkg).version,'0.43.1.1');
+  assert.match(html,/app\.js\?v=4320/);assert.match(sw,/nexo-mobile-v4320/);assert.equal(JSON.parse(pkg).version,'0.43.2');
 });
 
 test('filtra tarjetas y columnas por el identificador persistente del tablero',async()=>{

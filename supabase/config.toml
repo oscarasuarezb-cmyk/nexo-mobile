@@ -9,5 +9,8 @@ enabled = true
 [functions.nexo-mobile-ai]
 verify_jwt = true
 
+[functions.nexo-executive]
+verify_jwt = true
+
 [functions.nexo-push]
 verify_jwt = false

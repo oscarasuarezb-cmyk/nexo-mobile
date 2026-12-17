@@ -1,0 +1,348 @@
+// Executive report • uses the signed-in workspace, never a local PC endpoint.
+const Executive432=(()=>{
+ const domain=globalThis.ExecutiveDomain
+ const labels={total:'Total',active:'Activas',overdue:'Vencidas',pending:'Sin empezar',progress:'En curso',completed:'Completadas',archived:'Archivadas',dueSoon:'Próximos 7 días',urgentPending:'Urgentes activas',highOverdue:'Vencidas altas o urgentes',withoutOwner:'Sin responsable',completionRate:'Cumplimiento',overdueRate:'Tasa de atraso',estimatedHours:'Horas estimadas',activeEstimatedHours:'Horas activas'}
+ const dimensions={boardIds:'Tablero o subtablero',areas:'Área',people:'Responsable',priorities:'Prioridad',statuses:'Estado',types:'Tipo'}
+ const fields={priority:'Prioridad',dueDate:'Vencimiento',responsible:'Responsable'}
+ const display=(k,v)=>k==='statuses'?domain.DASHBOARD_STATUS[v]||v:k==='boardIds'?all?.dashboard.options.boards.find(b=>b.id===v)?.path||v:v
+ const blank=()=>({reports:{},actions:{},cursor:0})
+ let uid='',db=blank(),all,view,filters={},tab='summary',focused='',detail=null,syncing=false,generating=false,editor,checked=0,syncError='',aiError='',exportError='',deciding=false
+ const own=id=>Boolean(id&&state.userId===id&&uid===id&&state.session)
+ const root=()=>document.getElementById('exec-body')
+ const el=(host,tag,text='',cls='')=>{const item=document.createElement(tag);item.className=cls;item.textContent=text;host.append(item);return item}
+ function button(host,label,fn,cls='secondary'){
+   const b=el(host,'button',label,cls);b.type='button';b.onclick=fn;return b
+ }
+ function cache(id,value){
+  return new Promise((resolve,reject)=>{
+   const open=indexedDB.open('nexo-reports-432',1)
+   open.onupgradeneeded=()=>open.result.createObjectStore('owners')
+   open.onerror=()=>reject(open.error)
+   open.onsuccess=()=>{
+    const connection=open.result,tx=connection.transaction('owners',value?'readwrite':'readonly'),store=tx.objectStore('owners')
+    const op=value?store.put(value,id):store.get(id)
+    tx.onabort=()=>reject(tx.error)
+    tx.oncomplete=()=>{connection.close();resolve(op.result)}
+   }
+  })
+ }
+ const when=n=>n?new Date(n).toLocaleString('es-BO',{timeZone:'America/La_Paz'}):'—'
+ function diagnostic(){
+  const node=$('#exec-diagnostic')
+  if(!node)return
+  node.textContent=[navigator.onLine?'En línea':'Sin conexión','Indicadores · '+when(checked),'Historial · '+when(db.success),
+    Object.keys(db.reports).length+' informes · '+(syncing?'Actualizando':syncError||(!checked?'Pendiente':'Último corte guardado')),
+    'IA · '+(generating?'Generando':db.pending?'Solicitud por verificar':aiError||'Disponible con conexión'),'Exportación · '+(exportError||'Local')].join('\n')
+ }
+ function reset(){
+   uid='';db=blank();checked=0;all=view=detail=editor=null;tab='summary';filters={};focused=syncError=aiError=exportError=''
+   syncing=generating=deciding=false;root()?.replaceChildren();$('#exec-diagnostic')?.replaceChildren()
+ }
+ function compute(){
+   if(!own(uid)||!state.workspace)return
+   const args={uid,boards:state.boards,pages:state.workspace.snapshot?.pages||[],meetings:History431.reportMeetings(),rules:db.rules,at:new Date().toISOString()}
+   all=domain.calculate(args)
+   view=Object.keys(filters).length?domain.calculate({...args,filters}):all
+ }
+ async function refreshData(reload=true){
+  if(syncing||!state.session||!state.userId)return
+  const id=state.userId
+  if(uid!==id){reset();uid=id}
+  syncing=true;diagnostic()
+  try{
+   if(!db.loaded){
+    const copy=await cache(id)
+    if(!own(id))return
+    db=copy||blank();db.loaded=true
+   }
+   compute();render()
+   if(!navigator.onLine)throw Error()
+   if(reload){
+    const current=await api('/rest/v1/nexo_shared_boards?select=id,version,nexo_board_members!inner(user_id)&nexo_board_members.user_id=eq.'+id)
+    const spaces=await api('/rest/v1/nexo_workspaces?select=version&user_id=eq.'+id)
+    if(!own(id))return
+    if(!state.workspace||!spaces[0]||spaces[0].version!==state.workspace.version||current.some(r=>!boardById(r.id)&&state.workspace.snapshot.pages.some(p=>p.id===r.id&&!isTrash(p)))||state.boards.some(b=>!current.some(r=>r.id===b.id&&r.version===b.version)))await loadBoards()
+   }
+   if(!own(id))return
+   const verified=Boolean(state.workspace&&await History431.sync(true))
+   for(let n=0;n<30;n++){
+    if(!own(id))return
+    const records=await api('/rest/v1/nexo_reports?select=id,body,kind,rev&kind=in.(rules,report,action)&order=rev.asc&limit=8&rev=gt.'+db.cursor)
+    if(!own(id))return
+    for(const r of records){
+     if(r.kind==='report')db.reports[r.id]=r.body
+     if(r.kind==='action')db.actions[r.id]=r.body
+     if(r.kind==='rules')db.rules=r.body
+     db.cursor=r.rev
+    }
+    if(records.length<8)break
+    if(n===29)throw Error()
+   }
+   if(db.reports[db.pending]){delete db.pending;aiError=''}
+   checked=verified?Date.now():0;db.success=Date.now();syncError=verified?'':'Tableros o reuniones pendientes'
+   await cache(id,db)
+  }catch{if(own(id))syncError='Actualización pendiente · Reintentar'}
+  finally{if(own(id)){syncing=false;compute();render();diagnostic()}}
+ }
+ const ready=()=>own(uid)&&navigator.onLine&&checked&&!syncError&&!syncing&&!view?.repeated.length
+ function selectedText(){
+   return Object.entries(filters).flatMap(([k,arr])=>Array.isArray(arr)?arr.map(v=>display(k,v)):arr?[arr]:[]).join(' · ')
+ }
+ function filterUI(host){
+   const section=el(host,'details','','ex-filters'),title=selectedText()
+   el(section,'summary',title?'Filtros · '+title:'Filtros · Todos los tableros')
+   const form=el(section,'form'),options=all.dashboard.options
+   for(const [k,name] of Object.entries(dimensions)){
+    const list=k==='boardIds'?options.boards.map(b=>b.id):k==='priorities'?options.priorities:k==='statuses'?Object.keys(domain.DASHBOARD_STATUS):options[k]
+    if(!list.length)continue
+    const box=el(form,'details')
+    el(box,'summary',name+(filters[k]?.length?' ('+filters[k].length+')':''))
+    for(const v of list){
+      const label=el(box,'label'),input=el(label,'input')
+      input.type='checkbox';input.name=k;input.value=v;input.checked=!!filters[k]?.includes(v)
+      el(label,'span',display(k,v))
+    }
+   }
+   el(form,'small','Cada tablero se selecciona por separado, incluidos los subtableros.')
+   const dates=el(form,'div','','ex-grid')
+   for(const key of ['from','to']){
+     const input=el(el(dates,'label',key==='from'?'Desde':'Hasta'),'input')
+     input.name=key;input.type='date';input.value=filters[key]||''
+   }
+   const buttons=el(form,'div','','ex-row')
+   button(buttons,'Limpiar',()=>{filters={};detail=null;focused='';compute();render()})
+   el(buttons,'button','Aplicar','primary').type='submit'
+   form.onsubmit=e=>{
+     e.preventDefault()
+     const values=new FormData(form),f={}
+     for(const k in dimensions)if(values.has(k))f[k]=values.getAll(k)
+     for(const k of ['from','to'])if(values.get(k))f[k]=values.get(k)
+     if(f.from&&f.to&&f.from>f.to)return toast('Revisa las fechas')
+     filters=f;focused='';detail=null;compute();render()
+   }
+ }
+ function taskList(host,entries){
+  if(!entries.length)el(host,'p','Sin registros para estos filtros.','muted')
+  let at=0
+  function more(){
+   for(const {task:t,reasons} of entries.slice(at,at+30)){
+     const item=button(host,'',()=>edit(t),'ex-task')
+     if(reasons?.length)el(item,'small',reasons.join(' · '),'ex-reason')
+     el(item,'strong',t.title)
+     el(item,'span',[t.status,t.priority,t.dueDate||'Sin fecha'].join(' · '))
+     el(item,'small',[t.responsible,t.area,t.boardPath].filter(Boolean).join(' · '))
+   }
+   at+=30
+   if(at<entries.length){const b=button(host,'Ver más',()=>{b.remove();more()})}
+  }
+  more()
+ }
+ function edit(t){
+   const board=boardById(t.pageId),card=board?.snapshot.boardCards.find(c=>c.id===t.id&&c.pageId===t.pageId)
+   if(!card||!ready()||card.updatedAt!==t.updatedAt)return toast('Actualiza el informe antes de editar.')
+   if(board.myRole==='viewer')return toast('Solo lectura en este tablero')
+   state.board=board;state.role=board.myRole
+   openTask(card)
+   const status=$('#task-status')
+   if(!Array.from(status.options).some(o=>o.value===card.columnId))status.add(new Option(t.status,card.columnId,true,true))
+   editor={id:t.id,version:board.version,source:board.id,initial:readTaskDraft()}
+   $('#delete-task').classList.add('hidden')
+ }
+ function draft(values,target){
+   if(!editor||values.id!==editor.id)return values
+   if(boardById(editor.source)?.version!==editor.version)throw Error('La tarea cambió. Cancela y vuelve a abrir.')
+   const patch={id:values.id}
+   for(const key in values)if(values[key]!==editor.initial[key])patch[key]=values[key]
+   if(target!==editor.source){patch.columnId=values.columnId;editor.destinationVersion=Number(boardById(target)?.version)+1}
+   return patch
+ }
+ function assertVersion(board,latest){
+   if(editor&&latest.version!==(board===editor.source?editor.version:editor.destinationVersion))throw Error('El tablero cambió. Cancela y vuelve a abrir.')
+ }
+ function summary(host){
+  const {kpis,tasks,groups}=view.dashboard,active=t=>!['archived','done'].includes(t.statusKey)
+  const matches={total:()=>true,active,overdue:t=>t.isOverdue,pending:t=>t.statusKey==='pending',progress:t=>t.statusKey==='progress',completed:t=>t.statusKey==='done',archived:t=>t.statusKey==='archived',dueSoon:t=>t.dueSoon,urgentPending:t=>active(t)&&t.priority==='Urgente',highOverdue:t=>t.isOverdue&&['Urgente','Alta'].includes(t.priority),withoutOwner:t=>!t.responsible?.trim()}
+  if(detail){
+    button(host,'‹ Resumen',()=>{detail=null;render()})
+    const rows=tasks.filter(detail.match)
+    el(host,'h3',detail.name+' · '+rows.length);taskList(host,rows.map(task=>({task})));return
+  }
+  if(!tasks.length){el(host,'p','No hay tareas en este alcance. Prueba otros filtros.','muted');return}
+  const hero=el(host,'div','','ex-hero')
+  el(hero,'small','CUMPLIMIENTO')
+  el(hero,'strong',kpis.completionRate+' %')
+  el(hero,'span',kpis.completed+' de '+(kpis.total-kpis.archived)+' tareas no archivadas · '+kpis.overdueRate+' % de activas vencidas')
+  const grid=el(host,'div','','ex-grid')
+  for(const [k,match] of Object.entries(matches)){
+    const tile=button(grid,'',()=>{detail={name:labels[k],match};render()},'ex-kpi '+(k==='overdue'?'ex-warn':''))
+    el(tile,'strong',String(kpis[k]));el(tile,'span',labels[k])
+  }
+  el(host,'p',kpis.activeEstimatedHours+' h activas · '+kpis.estimatedHours+' h estimadas en total','muted')
+  el(host,'h3','Distribución')
+  for(const [name,field,key] of [['Prioridad','priority','priorities'],['Estado','status','statuses'],['Responsable','responsible','people'],['Área','area','areas'],['Tipo','taskType','types'],['Tablero','pageId','boards']]){
+   const box=el(host,'details','','ex-group');el(box,'summary',name)
+   const items=key==='boards'?view.dashboard.options.boards.map(b=>({name:b.id,count:tasks.filter(t=>t.pageId===b.id).length})).filter(x=>x.count):groups[key]
+   for(const row of items){
+     const title=key==='boards'?display('boardIds',row.name):row.name
+     const b=button(box,'',()=>{detail={name:title,match:t=>(String(t[field]||'').trim()||'Sin definir')===row.name};render()},'ex-bar')
+     b.style.setProperty('--share',100*row.count/tasks.length+'%')
+     el(b,'span',title);el(b,'b',String(row.count))
+   }
+  }
+ }
+ function alerts(host){
+   const tasks=new Map(view.dashboard.tasks.map(t=>[t.id,t])),grouped=new Map(),rest=[]
+   for(const a of view.alerts){
+     const linked=a.records.filter(r=>r.kind==='task'&&tasks.has(r.id))
+     if(!linked.length){rest.push(a);continue}
+     for(const r of linked){
+       const row=grouped.get(r.id)||{task:tasks.get(r.id),reasons:[]}
+       row.reasons.push((a.importance==='critical'?'Crítica':a.importance==='preventive'?'Preventiva':'Informativa')+' · '+a.description+(a.state!=='pending'?' ('+a.state+')':''))
+       grouped.set(r.id,row)
+     }
+   }
+   el(host,'h3',grouped.size+' tareas con alertas')
+   taskList(host,[...grouped.values()])
+   if(rest.length)el(host,'h3','Compromisos y capacidad')
+   for(const item of rest)el(host,'p',item.description,'ex-task')
+ }
+
+ async function generate(){
+   if(!ready()||generating||!own(uid))return
+   const owner=uid,id=crypto.randomUUID(),selected=structuredClone(filters)
+   generating=true;aiError='';db.pending=id;render();diagnostic()
+   try{
+    await cache(owner,db)
+    if(!own(owner))return
+    const report=await api('/functions/v1/nexo-executive',{method:'POST',body:JSON.stringify({id,filters:selected})})
+    if(!own(owner)||report.id!==id||!report.snapshot)throw Error()
+    db.reports[id]=report;focused=id;delete db.pending
+    await cache(owner,db)
+   }catch{if(own(owner))aiError='No se pudo confirmar la generación. Revisa el historial antes de solicitar otro informe.'}
+   finally{if(own(owner)){generating=false;render();diagnostic()}}
+ }
+ async function decide(report,a,decision,value){
+   if(!own(uid)||!ready()||deciding||db.actions[a.id])return
+   if(decision==='executed'&&(!value.trim()||value===a.current))return toast('Revisa el cambio propuesto.')
+   const owner=uid
+   deciding=true
+   try{
+    const ack=await api('/rest/v1/rpc/nexo_report_decide',{method:'POST',body:JSON.stringify({report_id:report.id,action_id:a.id,decision,proposed:value})})
+    if(!own(owner))return
+    db.actions[a.id]=ack;await cache(owner,db)
+    toast(ack.status==='executed'?'Cambio confirmado':'Propuesta cancelada')
+   }catch{if(own(owner))toast('No se pudo confirmar. Revisa la tarea y su versión.')}
+   finally{if(own(owner)){deciding=false;await refreshData()}}
+ }
+ function suggestion(host,r,a){
+   const box=el(host,'section','','ex-card'),ack=db.actions[a.id]
+   el(box,'strong',a.title)
+   el(box,'p',a.reason)
+   el(box,'small',fields[a.field]+' al generar · '+(a.current||'Sin definir')+' → '+a.value)
+   if(ack){
+     el(box,'p',(ack.status==='executed'?'Ejecutada · '+ack.value:'Cancelada')+' · '+when(ack.at));return
+   }
+   const board=boardById(a.boardId),task=board?.snapshot.boardCards.find(t=>t.id===a.taskId&&t.pageId===a.boardId)
+   const valid=task&&board.myRole!=='viewer'&&board.version===a.version&&task.updatedAt===a.updatedAt
+   if(!valid)el(box,'p','La tarea, el tablero o los permisos cambiaron. Revisa la versión actual antes de proponer otro cambio.')
+   let input
+   if(valid){
+     const label=el(box,'label','Nuevo valor · '+fields[a.field])
+     input=el(label,a.field==='priority'?'select':'input')
+     if(a.field==='priority')for(const p of ['Urgente','Alta','Media','Baja','Sin definir'])el(input,'option',p)
+     else{input.type=a.field==='dueDate'?'date':'text';input.maxLength=140}
+     input.value=a.value
+   }
+   const row=el(box,'div','','ex-row')
+   button(row,'Cancelar',()=>decide(r,a,'cancelled','')).disabled=!ready()
+   if(valid)button(row,'Confirmar',()=>decide(r,a,'executed',input.value),'primary').disabled=!ready()
+ }
+ function exportsUI(host,r){
+   const box=el(host,'details','','ex-group')
+   el(box,'summary','Exportar o compartir')
+   const select=el(box,'select');select.setAttribute('aria-label','Formato')
+   for(const [key,title] of [['pdf','PDF'],['doc','Word (.doc)'],['xlsx','Excel (.xlsx)']])el(select,'option',title).value=key
+   const row=el(box,'div','','ex-row')
+   async function save(share){
+    if(!own(uid)||db.reports[r.id]!==r)return
+    try{
+      const file=ReportFiles.make(r,db.actions,select.value)
+      if(share&&navigator.canShare?.({files:[file]}))await navigator.share({files:[file],title:r.name})
+      else{
+       if(share)toast('Compartir no disponible. Se descargará una copia.')
+       const a=el(box,'a');a.download=file.name;a.href=URL.createObjectURL(file);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+      }
+      exportError=''
+    }catch(e){if(e.name!=='AbortError')toast(exportError='No se pudo exportar. Prueba Descargar.')}
+    diagnostic()
+   }
+   button(row,'Descargar',()=>save(false),'primary')
+   button(row,'Compartir',()=>save(true))
+ }
+ function reports(host){
+   const r=db.reports[focused]
+   if(r){
+    button(host,'‹ Historial',()=>{focused='';render()})
+    el(host,'h3',r.name);el(host,'small','Copia histórica · '+when(r.createdAt))
+    el(host,'p',ReportFiles.scope(r),'muted')
+    exportsUI(host,r)
+    const metrics=el(host,'details','','ex-group');el(metrics,'summary','Indicadores al generar')
+    for(const [k,v] of ReportFiles.metrics(r))el(metrics,'p',k+' · '+v)
+    el(host,'p',r.content,'ex-text muted')
+    el(host,'p',r.analysis,'ex-text')
+    if(r.actions.length)el(host,'h3','Acciones propuestas')
+    for(const a of r.actions)suggestion(host,r,a)
+    for(const [title,records] of [['Compromisos',r.snapshot.commitments],['Alertas',r.snapshot.alerts]]){
+      const box=el(host,'details','','ex-group');el(box,'summary',title+' · '+records.length)
+      for(const x of records)el(box,'p',x.description||[x.title,x.responsible,x.dueDate].filter(Boolean).join(' · '))
+    }
+    return
+   }
+   el(host,'p','La IA analizará las cifras del período y una selección de tareas y compromisos sincronizados. No consulta Outlook.','muted')
+   if(aiError)el(host,'p',aiError)
+   if(db.pending&&!generating){
+    el(host,'p','Hay una solicitud sin confirmar. Actualiza el historial. Una nueva generación puede tener coste.')
+    button(host,'Descartar aviso y permitir otra solicitud',()=>{delete db.pending;aiError='';render()}).disabled=!ready()
+   }else button(host,generating?'Generando…':'Generar informe IA',generate,'primary').disabled=!ready()||generating||!view||!view.snapshot.tasks.length&&!view.snapshot.meetings.length
+   const rows=Object.values(db.reports).sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt))
+   el(host,'h3','Historial · '+rows.length)
+   if(!rows.length)el(host,'p','Aquí verás los informes guardados en Mobile y Desktop.','muted')
+   for(const r of rows){
+    const b=button(host,'',()=>{focused=r.id;render()},'ex-task')
+    el(b,'strong',r.name);el(b,'small',when(r.createdAt));el(b,'span',ReportFiles.scope(r))
+   }
+ }
+ function render(){
+   if(!own(uid)||state.mobileView!=='executive')return
+   const h=root();h.replaceChildren()
+   const top=el(h,'div','','ex-row')
+   el(top,'h2','Informe ejecutivo')
+   button(top,syncing?'…':'Actualizar',()=>void refreshData()).disabled=syncing||generating
+   el(h,'small',syncing?'Actualizando…':!ready()?'Datos sin verificar · '+when(db.success):'Actualizado · '+when(checked))
+   const nav=el(h,'div','','ex-tabs')
+   for(const [k,title] of [['summary','Resumen'],['alerts','Alertas'],['reports','Informe IA']]){
+    const b=button(nav,title,()=>{tab=k;detail=null;focused='';render()},tab===k?'selected':'')
+    b.setAttribute('aria-pressed',String(tab===k))
+   }
+   if(!view && tab!=='reports'){el(h,'p','Sin datos de tableros disponibles.');return}
+   if(view?.repeated.length)el(h,'p','Hay tareas duplicadas entre tableros. Sincroniza para revisar.')
+   if(!focused&&view&&!generating)filterUI(h)
+   if(tab==='reports')reports(h)
+   else if(tab==='summary')summary(h)
+   else{
+    if(!db.rules)el(h,'p','Reglas predeterminadas hasta sincronizar con Desktop.','muted')
+    alerts(h)
+   }
+ }
+ function install(){
+   $('#exec-open').onclick=()=>{setMobileView('executive');tab='summary';detail=null;focused='';render();void refreshData()}
+   $('#exec-retry').onclick=()=>void refreshData()
+   $('#task-dialog').addEventListener('close',()=>{if(editor){editor=null;void refreshData()}})
+   const update=()=>{if(state.mobileView==='executive'&&!editor&&!generating&&!deciding&&!document.hidden&&!root().contains(document.activeElement))void refreshData()}
+   window.addEventListener('online',()=>{if(uid)void refreshData()})
+   window.addEventListener('offline',()=>{checked=0;render();diagnostic()})
+   document.addEventListener('visibilitychange',update)
+   setInterval(()=>{if(checked&&Date.now()-checked>90000&&!root().querySelector('details[open]'))update()},60000)
+ }
+ return {install,reset,draft,assertVersion,diagnostic}
+})()

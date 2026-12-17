@@ -369,5 +369,5 @@ const History431=(()=>{
    document.addEventListener('visibilitychange',()=>{if(!document.hidden)void sync()})
    setInterval(()=>{if(!document.hidden)void sync()},20000)
  }
- return {start,install,reset,sync,dirty,reserve,proposal,project,merge,section,drawGroups,drawerGroups,meetingIds}
+ return {reportMeetings:()=>list('meeting').map(m=>({...m.body,pageId:m.id,title:body('name',m.id)?.title||'Reunión'})),start,install,reset,sync,dirty,reserve,proposal,project,merge,section,drawGroups,drawerGroups,meetingIds}
 })()
