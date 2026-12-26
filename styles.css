@@ -68,3 +68,19 @@
 .ex-bar{width:100%;margin:6px 0;border-radius:7px;border:0;background:linear-gradient(to right,#d8ebde var(--share),#f7f7f4 var(--share));color:#23382f;padding:10px;text-align:left;font-size:14px}
 #exec-body .ex-group p{padding:7px 0;border-top:1px solid #efeeec}
 #exec-body .ex-group select{margin-bottom:10px}
+
+.ex-alert-item{display:grid;gap:4px;min-width:0;scroll-margin-block:190px 85px}
+.ex-alert-toolbar{position:sticky;top:58px;z-index:9;background:#fbfaf8;border:1px solid #deded7;border-radius:12px;padding:0 8px 8px;display:grid;gap:4px;box-shadow:0 3px 10px #24232112}
+.ex-alert-check{display:flex;align-items:center;gap:7px;min-height:44px;cursor:pointer}
+.ex-alert-check input{width:18px;height:18px;margin:0 2px;accent-color:#295e45;flex:none}
+.ex-alert-toolbar .ex-row small{text-align:right;font-variant-numeric:tabular-nums}
+.ex-alert-actions,.ex-alert-individual{display:grid;gap:5px;grid-template-columns:1.35fr 1.25fr 1.1fr 0.9fr}
+.ex-alert-individual{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ex-alert-individual .ex-alert-check{grid-column:1/-1}
+#exec-body .ex-alert-actions button,#exec-body .ex-alert-individual button,#exec-body .ex-alert-notice button{min-width:0;font-size:12px;line-height:1.2;padding:5px 4px;border-radius:9px;overflow-wrap:normal}
+#exec-body .ex-alert-actions button:first-child:not(:disabled){background:#24583f;color:#fff}
+#exec-body .ex-alert-actions button:nth-child(3),#exec-body .ex-alert-individual .ex-dismissed{color:#91392b}
+.ex-alert-notice{display:flex;align-items:center;gap:8px;justify-content:space-between;padding-top:5px;border-top:1px solid #e3e0db}
+.ex-alert-notice button{flex:0 0 100px}
+@media(max-width:359px){.ex-alert-actions{grid-template-columns:1fr 1fr}}
+@media(min-width:600px){.ex-alert-individual{grid-template-columns:1.7fr repeat(3,1fr)}.ex-alert-individual .ex-alert-check{grid-column:auto}}

@@ -25,9 +25,16 @@ jobs:
       - uses: actions/configure-pages@v5
         with:
           enablement: true
+      - name: Assemble public PWA files
+        run: |
+          mkdir -p _site
+          cp index.html update.html manifest.webmanifest styles.css sw.js _site/
+          cp app.js reminders.js history.js executive*.js report-files.js alert-decisions.js _site/
+          cp favicon-*.png icon-*.png icon.svg _site/
+          cp -R dist _site/
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

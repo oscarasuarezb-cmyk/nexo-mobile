@@ -5,8 +5,10 @@ const Executive432=(()=>{
  const dimensions={boardIds:'Tablero o subtablero',areas:'Área',people:'Responsable',priorities:'Prioridad',statuses:'Estado',types:'Tipo'}
  const fields={priority:'Prioridad',dueDate:'Vencimiento',responsible:'Responsable'}
  const display=(k,v)=>facets[k]?.[v]|| (k==='statuses'?domain.DASHBOARD_STATUS[v]||v:k==='boardIds'?all?.dashboard.options.boards.find(b=>b.id===v)?.path||v:v)
- const blank=()=>({reports:{},actions:{},cursor:0})
- let alertFilters={},lastAttempt=0
+ const blank=()=>({reports:{},actions:{},alertReceipts:{},cursor:0})
+ let effectiveRules,alertResult=null
+ let alertFilters={},lastAttempt=0,renderedAlertScope='',alertAdapter=null,alertScope='',alertBusy=false
+ const alertSelection=createAlertSelection()
  let uid='',db=blank(),all,view,filters={},tab='summary',focused='',detail=null,syncing=false,generating=false,editor,checked=0,syncError='',aiError='',exportError='',deciding=false
  const own=id=>Boolean(id&&state.userId===id&&uid===id&&state.session)
  const root=()=>document.getElementById('exec-body')
@@ -35,13 +37,48 @@ const Executive432=(()=>{
     'Último intento · '+when(lastAttempt),'Remotos verificados · '+(db.remote??'Sin verificar')+' · Solicitudes pendientes '+Number(!!db.pending),Object.keys(db.reports).length+' informes locales · '+(syncing?'Actualizando':syncError||(!checked?'Pendiente':'Último corte guardado')),
     'IA · '+(generating?'Generando':db.pending?'Solicitud por verificar':aiError||'Disponible con conexión'),'Exportación · '+(exportError||'Local')].join('\n')
  }
+ // A single selection controller for individual and bulk actions. The adapter
+ // must call the existing authorized, concurrency-checked individual service.
+ // Never rewrite the Desktop-owned rules snapshot from this client.
+ function createAlertSelection(){
+   let scope='',eligible=new Map(),chosen=new Set()
+   function update(nextScope,rows){
+     if(scope!==nextScope){chosen.clear();scope=nextScope}
+     eligible=new Map(rows.map(row=>[row.key,row]))
+     for(const key of chosen)if(!eligible.has(key))chosen.delete(key)
+   }
+   function toggle(key,checked){if(!eligible.has(key))return;checked?chosen.add(key):chosen.delete(key)}
+   function all(checked){chosen=checked?new Set(eligible.keys()):new Set()}
+   const list=()=>[...chosen].map(key=>eligible.get(key)).filter(Boolean)
+   return {update,toggle,all,list,has:key=>chosen.has(key),remove:key=>chosen.delete(key),count:()=>chosen.size,total:()=>eligible.size,reset:()=>{scope='';eligible.clear();chosen.clear()}}
+ }
+ async function applyAlertBatch(rows,action,adapter,stillAuthorized=()=>true){
+   const succeeded=[],failed=[],seen=new Set(),reasons=new Set()
+   for(const row of rows){
+     if(seen.has(row.key))continue;seen.add(row.key)
+     try{
+       if(!stillAuthorized()||!adapter.can(row,action))throw Error('No disponible')
+       // The adapter must reconcile an ambiguous transport response before retrying
+       // and return an explicit persisted acknowledgement, not a generic HTTP OK.
+       const ack=await adapter.execute(row,action)
+       if(!stillAuthorized()||ack?.key!==row.key||ack?.action!==action||ack?.persisted!==true)throw Error('Sin confirmar')
+       succeeded.push(row.key)
+     }catch(error){failed.push(row.key);reasons.add(error.message||'Sin confirmar')}
+   }
+   return {succeeded,failed,reasons:[...reasons]}
+ }
  function reset(){
-   uid='';db=blank();checked=0;alertFilters={};lastAttempt=0;all=view=detail=editor=null;tab='summary';filters={};focused=syncError=aiError=exportError=''
-   syncing=generating=deciding=false;root()?.replaceChildren();$('#exec-diagnostic')?.replaceChildren()
+   uid='';db=blank();checked=0;alertFilters={};lastAttempt=0;renderedAlertScope='';all=view=detail=editor=null;tab='summary';filters={};focused=syncError=aiError=exportError=''
+   syncing=generating=deciding=alertBusy=false;alertSelection.reset();alertScope='';alertAdapter=alertResult=effectiveRules=null;root()?.replaceChildren();$('#exec-diagnostic')?.replaceChildren()
+ }
+ function ingestAlert(record){
+   if(!NexoAlertDecisions.valid(record))throw Error('Recibo de alerta inválido')
+   if((db.alertReceipts[record.id]?.rev||0)<record.rev)db.alertReceipts[record.id]=record
  }
  function compute(){
    if(!own(uid)||!state.workspace)return
-   const args={uid,boards:state.boards,pages:state.workspace.snapshot?.pages||[],meetings:History431.reportMeetings(),rules:db.rules,at:new Date().toISOString()}
+   effectiveRules=NexoAlertDecisions.merge(db.rules,Object.values(db.alertReceipts))
+   const args={uid,boards:state.boards,pages:state.workspace.snapshot?.pages||[],meetings:History431.reportMeetings(),rules:effectiveRules,at:new Date().toISOString()}
    all=domain.calculate(args)
    view=Object.keys(filters).length?domain.calculate({...args,filters}):all
  }
@@ -55,18 +92,19 @@ const Executive432=(()=>{
        db.reports[r.id]=r.body
       }
       if(r.kind==='action')db.actions[r.id]=r.body
+      if(r.kind==='alert')ingestAlert(r)
       if(r.kind==='rules'&&r.rev>=(db.ruleRev||0)){db.rules=r.body;db.ruleRev=r.rev}
       db.cursor=Math.max(db.cursor,r.rev)
     }
    }
-   const base='/rest/v1/nexo_reports?kind=in.(rules,report,action)&order=rev.asc'
+   const base='/rest/v1/nexo_reports?kind=in.(rules,report,action,alert)&order=rev.asc'
    if(repair||!db.verified){
     let cursor=0,total=0
     for(;;){
      const index=await api(base+'&select=id,kind,rev&limit=500&rev=gt.'+cursor)
      if(!own(id))return
      total+=index.filter(r=>r.kind==='report').length
-     const missing=index.filter(r=>r.kind==='rules'?r.rev!==(db.ruleRev||0):r.kind==='report'?!db.reports[r.id]:!db.actions[r.id])
+     const missing=index.filter(r=>r.kind==='rules'?r.rev!==(db.ruleRev||0):r.kind==='alert'?r.rev!==db.alertReceipts[r.id]?.rev:r.kind==='report'?!db.reports[r.id]:!db.actions[r.id])
      while(missing.length){
        const want=missing.splice(0,8)
        const rows=await api(base+'&select=id,body,kind,rev&rev=in.('+want.map(r=>r.rev).join(',')+')')
@@ -88,15 +126,19 @@ const Executive432=(()=>{
    await cache(id,db)
  }
  async function refreshData(reload=true,repair=true){
-  if(syncing||!state.session||!state.userId)return
+  if(syncing||alertBusy||!state.session||!state.userId)return
   const id=state.userId
-  if(uid!==id){reset();uid=id}
+  if(uid!==id){
+   reset();uid=id
+   const adapter=NexoAlertDecisions.adapter(id,()=>own(id)&&alertAdapter===adapter,api,ingestAlert)
+   alertAdapter=adapter
+  }
   syncing=true;lastAttempt=Date.now();diagnostic()
   try{
    if(!db.loaded){
     const copy=await cache(id)
     if(!own(id))return
-    db=copy||blank();db.loaded=true
+    db=copy||blank();db.loaded=true;db.alertReceipts??={}
    }
    compute();render()
    if(!navigator.onLine)throw Error()
@@ -142,10 +184,11 @@ const Executive432=(()=>{
      input.name=key;input.type='date';input.value=filters[key]||''
    }
    const buttons=el(form,'div','','ex-row')
-   button(buttons,'Limpiar',()=>{filters={};alertFilters={};detail=null;focused='';compute();render()})
+   button(buttons,'Limpiar',()=>{if(alertBusy)return;filters={};alertFilters={};detail=null;focused='';compute();render()})
    el(buttons,'button','Aplicar','primary').type='submit'
    form.onsubmit=e=>{
      e.preventDefault()
+     if(alertBusy)return
      const values=new FormData(form),f={}
      for(const k in dimensions)if(values.has(k))f[k]=values.getAll(k)
      for(const k of ['from','to'])if(values.get(k))f[k]=values.get(k)
@@ -171,6 +214,7 @@ const Executive432=(()=>{
   more()
  }
  function edit(t){
+   if(alertBusy)return
    const board=boardById(t.pageId),card=board?.snapshot.boardCards.find(c=>c.id===t.id&&c.pageId===t.pageId)
    if(!card||!ready()||card.updatedAt!==t.updatedAt)return toast('Actualiza el informe antes de editar.')
    if(board.myRole==='viewer')return toast('Solo lectura en este tablero')
@@ -178,7 +222,8 @@ const Executive432=(()=>{
    openTask(card)
    const status=$('#task-status')
    if(!Array.from(status.options).some(o=>o.value===card.columnId))status.add(new Option(t.status,card.columnId,true,true))
-   editor={id:t.id,version:board.version,source:board.id,initial:readTaskDraft()}
+   editor={id:t.id,version:board.version,source:board.id,initial:readTaskDraft(),scope:alertScope,
+     position:tab==='alerts'?captureAlertPosition(root()):null}
    $('#delete-task').classList.add('hidden')
  }
  function draft(values,target){
@@ -232,7 +277,8 @@ const Executive432=(()=>{
    const allows=(k,x)=>!f[k]?.length||f[k].includes(x)
    return [...source,...(rules.summaries||[])].map(a=>{
     const old=meta.get(a.key)
-    return {...a,detectedAt:old?.detectedAt||'',ordinal:old?.ordinal??Number.MAX_SAFE_INTEGER}
+    const matches=old&&old.importance===a.importance&&old.state===a.state&&old.condition===JSON.stringify(a.condition)
+    return {...a,decisionId:matches?old.decisionId:undefined,detectedAt:old?.detectedAt||'',ordinal:old?.ordinal??Number.MAX_SAFE_INTEGER}
    }).filter(a=>{
     const date=a.detectedAt.slice(0,10)
     if(a.state==='resolved'||!allows('alertTypes',a.type)||!allows('importance',a.importance)||!allows('states',a.state))return false
@@ -244,12 +290,90 @@ const Executive432=(()=>{
     return true
    }).sort((a,b)=>rank[a.importance]-rank[b.importance]||b.updatedAt.localeCompare(a.updatedAt)||a.ordinal-b.ordinal)
  }
+ const alertActions=[['reviewed','Marcar revisadas','Marcar revisada'],['snoozed','Posponer 1 día','Posponer 1 día'],['dismissed','Descartar','Descartar']]
+ function enableAlertActions(adapter){
+   if(adapter!==null&&(typeof adapter?.can!=='function'||typeof adapter?.execute!=='function'))throw Error('Invalid alert adapter')
+   if(alertBusy)throw Error('Alert action in progress')
+   alertAdapter=adapter;alertSelection.reset();alertScope='';render()
+ }
+ async function manageAlerts(rows,action){
+   if(alertBusy||!ready()||!alertAdapter||!rows.length)return
+   const owner=uid,adapter=alertAdapter,scope=alertScope
+   const targets=rows.filter(row=>adapter.can(row,action))
+   if(!targets.length)return
+   if(action==='dismissed'&&!window.confirm('¿Descartar '+targets.length+(targets.length===1?' alerta?':' alertas?')+' Se conservarán las tareas.'))return
+   alertBusy=true;alertResult=null;render()
+   const valid=()=>own(owner)&&alertAdapter===adapter&&alertScope===scope&&navigator.onLine
+   const result=await applyAlertBatch(targets,action,adapter,valid)
+   if(!own(owner)||alertAdapter!==adapter)return
+   for(const key of result.succeeded)alertSelection.remove(key)
+   for(const key of result.failed)alertSelection.toggle(key,true)
+   const failed=new Set(result.failed)
+   const message=result.succeeded.length+' confirmadas · '+failed.size+' sin confirmar'
+   alertResult=failed.size?{scope,action,message:message+'. '+result.reasons.join('. '),retry:targets.filter(row=>failed.has(row.key))}:null
+   // Refresh only the report stream. A receipt does not change boards or meetings.
+   // Keep the controls locked until reconciliation and the IndexedDB write finish.
+   let warning=''
+   try{await reconcile(owner,false)}
+   catch{
+     if(!own(owner)||alertAdapter!==adapter)return
+     warning=' · Sincronización pendiente'
+     try{await cache(owner,db)}catch{warning=' · Copia local pendiente'}
+   }
+   if(!own(owner)||alertAdapter!==adapter)return
+   alertBusy=false
+   const affected=result.succeeded.length?new Set(targets.map(row=>row.key)):null
+   compute();render(affected);diagnostic();toast(message+warning)
+ }
+ function alertToolbar(host,shown){
+   const adapter=alertAdapter,scope=JSON.stringify([uid,filters,alertFilters])
+   if(alertResult?.scope!==scope)alertResult=null
+   alertScope=scope;alertSelection.update(scope,shown.filter(row=>alertActions.some(([action])=>adapter.can(row,action))))
+   const bar=el(host,'div','','ex-alert-toolbar'),header=el(bar,'div','','ex-row')
+   const label=el(header,'label','','ex-alert-check'),all=el(label,'input');all.type='checkbox';el(label,'span','Seleccionar todas')
+   const counter=el(header,'small');counter.setAttribute('aria-live','polite')
+   const actions=el(bar,'div','','ex-alert-actions'),controls=alertActions.map(([action,title])=>[action,title,button(actions,title,()=>void manageAlerts(alertSelection.list(),action))])
+   const clear=button(actions,'Limpiar',()=>{alertSelection.all(false);alertResult=null;notice?.remove();retryButton=null;sync()})
+   clear.setAttribute('aria-label','Limpiar selección')
+   const notice=alertResult?el(bar,'div','','ex-alert-notice'):null
+   let retryButton,retryRows=[]
+   if(notice){
+     el(notice,'small',alertResult.message).setAttribute('role','status')
+     retryButton=button(notice,'Reintentar fallidas',()=>void manageAlerts(retryRows,alertResult.action))
+   }
+   const checkboxes=new Map()
+   function sync(){
+     const count=alertSelection.count(),total=alertSelection.total(),selected=alertSelection.list()
+     all.checked=total>0&&count===total;all.indeterminate=count>0&&count<total;all.disabled=alertBusy||!total
+     counter.textContent=alertBusy?'Guardando…':count+' de '+total+' seleccionadas';clear.disabled=alertBusy||(!count&&!alertResult)
+     if(retryButton){
+       const failed=new Map(alertResult.retry.map(row=>[row.key,row.decisionId]))
+       retryRows=selected.filter(row=>failed.has(row.key)&&failed.get(row.key)===row.decisionId&&adapter.can(row,alertResult.action))
+       retryButton.disabled=alertBusy||!ready()||!retryRows.length
+       retryButton.textContent='Reintentar fallidas ('+retryRows.length+')'
+     }
+     for(const [key,input] of checkboxes)input.checked=alertSelection.has(key)
+     for(const [action,title,b] of controls){const n=selected.filter(row=>adapter.can(row,action)).length;b.textContent=n?title+' ('+n+')':title;b.disabled=alertBusy||!ready()||!n}
+   }
+   all.onchange=()=>{alertSelection.all(all.checked);sync()}
+   sync()
+   return (item,row)=>{
+     if(!alertActions.some(([action])=>adapter.can(row,action))){
+       el(item,'small','Pendiente de sincronizar con NEXO Desktop.','muted');return
+     }
+     const footer=el(item,'div','','ex-alert-individual'),label=el(footer,'label','','ex-alert-check'),input=el(label,'input')
+     input.type='checkbox';input.checked=alertSelection.has(row.key);input.disabled=alertBusy;el(label,'span','Seleccionar alerta')
+     input.setAttribute('aria-label','Seleccionar alerta: '+row.description);checkboxes.set(row.key,input)
+     input.onchange=()=>{alertSelection.toggle(row.key,input.checked);sync()}
+     for(const [action,,title] of alertActions)if(adapter.can(row,action))button(footer,title,()=>void manageAlerts([row],action),'secondary ex-'+action).disabled=alertBusy||!ready()
+   }
+ }
  function alerts(host){
    const tasks=new Map(all.dashboard.tasks.map(t=>[t.id,t]))
    const selected=all.dashboard.tasks.filter(t=>(!filters.statuses?.length||filters.statuses.includes(t.statusKey))&&(!filters.priorities?.length||filters.priorities.includes(t.priority))&&(!filters.types?.length||filters.types.includes(t.taskType)))
-   const shown=alertRows(all.alerts,db.rules,{...filters,...alertFilters},selected)
+   const shown=alertRows(all.alerts,effectiveRules,{...filters,...alertFilters},selected)
    const unique=new Set(shown.flatMap(a=>a.records.filter(r=>r.kind==='task').map(r=>r.id)))
-   const pending=[...all.alerts,...(db.rules?.summaries||[])].filter(a=>a.state==='pending')
+   const pending=[...all.alerts,...(effectiveRules?.summaries||[])].filter(a=>a.state==='pending')
    el(host,'h3',pending.length+' pendientes en total')
    el(host,'small',['critical','preventive','informative'].map((k,i)=>['Críticas','Preventivas','Informativas'][i]+' '+pending.filter(a=>a.importance===k).length).join(' · '))
    el(host,'strong',shown.length+' alertas visibles · '+unique.size+' tareas únicas')
@@ -259,18 +383,21 @@ const Executive432=(()=>{
      const rows=shown.filter(a=>a.type===k)
      if(rows.length)el(counts,'p',label+' · '+rows.length+' ('+rows.filter(a=>a.state==='pending').length+' pendientes)')
    }
+   const addControls=alertAdapter?alertToolbar(host,shown):null
    if(!shown.length)el(host,'p','No hay alertas que coincidan con los filtros.','muted')
    for(const a of shown){
+     const item=el(host,'article','','ex-alert-item');item.dataset.alertKey=a.key
      const first=a.records[0],task=first?.kind==='task'?tasks.get(first.id):null
-     const box=task?button(host,'',()=>edit(task),'ex-task'):el(host,'section','','ex-task')
+     const box=task?button(item,'',()=>edit(task),'ex-task'):el(item,'section','','ex-task')
      el(box,'small',[facets.importance[a.importance],facets.alertTypes[a.type],facets.states[a.state]].join(' · '),'ex-reason')
      el(box,'strong',task?.title||first?.taskTitle||first?.title||facets.alertTypes[a.type])
      el(box,'span',a.description,'ex-description')
      if(task)el(box,'span',[task.status,task.priority,task.dueDate||'Sin fecha'].join(' · '))
      if(first)el(box,'small',[first.responsible,first.area,first.board].filter(Boolean).join(' · '))
      if(a.detectedAt)el(box,'small','Detectada · '+when(a.detectedAt))
+     addControls?.(item,a)
      if(a.records.length>1){
-       const more=el(host,'details','','ex-group');el(more,'summary',a.records.length+' registros asociados')
+       const more=el(item,'details','','ex-group');el(more,'summary',a.records.length+' registros asociados')
        taskList(more,a.records.filter(r=>r.kind==='task'&&tasks.has(r.id)).map(r=>({task:tasks.get(r.id)})))
      }
    }
@@ -381,37 +508,76 @@ const Executive432=(()=>{
     el(b,'strong',r.name);el(b,'small',when(r.createdAt));el(b,'span',ReportFiles.scope(r))
    }
  }
- function render(){
+ // The executive page scrolls with the document. Preserve the first visible alert
+ // by key, not by its array position (an alert can move or disappear after editing).
+ function captureAlertPosition(host,moved){
+   const scroller=document.scrollingElement
+   const topbar=document.querySelector('.topbar')?.getBoundingClientRect().bottom||0
+   const top=Math.max(topbar,host.querySelector?.('.ex-alert-toolbar')?.getBoundingClientRect().bottom||0)
+   const rows=[...host.querySelectorAll('[data-alert-key]')]
+   const at=rows.findIndex(row=>row.getBoundingClientRect().bottom>top&&row.getBoundingClientRect().top<window.innerHeight)
+   const anchor=rows[at],open=new Set(rows.filter(row=>row.querySelector('details[open]')).map(row=>row.dataset.alertKey))
+   let candidates=anchor?[anchor,...rows.slice(at+1),...rows.slice(0,at).reverse()]:[]
+   // A decision bumps updatedAt. Following the processed alert would take the
+   // reader to the top. Never jump to a distant failed row after a full batch.
+   if(moved?.size)candidates=candidates.filter(row=>!moved.has(row.dataset.alertKey)&&
+     (moved.size===1||(row.getBoundingClientRect().top<window.innerHeight&&row.getBoundingClientRect().bottom>top)))
+   return {scrollTop:scroller.scrollTop,offset:anchor?.getBoundingClientRect().top,
+     keys:candidates.map(row=>row.dataset.alertKey),open}
+ }
+ function restoreAlertPosition(host,saved){
+   if(!saved)return
+   const rows=new Map([...host.querySelectorAll('[data-alert-key]')].map(row=>[row.dataset.alertKey,row]))
+   for(const key of saved.open){const details=rows.get(key)?.querySelector('details');if(details)details.open=true}
+   const scroller=document.scrollingElement
+   const anchor=saved.keys.map(key=>rows.get(key)).find(Boolean)
+   // Restore after the entire new DOM has been attached, before the next paint.
+   // A numeric fallback also handles a result set in which every old row disappeared.
+   const target=anchor?scroller.scrollTop+anchor.getBoundingClientRect().top-saved.offset:saved.scrollTop
+   scroller.scrollTop=Math.max(0,target)
+ }
+ function render(moved){
    if(!own(uid)||state.mobileView!=='executive')return
-   const h=root();h.replaceChildren()
+   const host=root(),scope=tab==='alerts'?JSON.stringify([uid,filters,alertFilters]):''
+   const saved=scope&&scope===renderedAlertScope?captureAlertPosition(host,moved):null
+   // Build off-DOM so synchronous replacement never briefly collapses the document.
+   const h=document.createDocumentFragment()
    const top=el(h,'div','','ex-row')
    el(top,'h2','Informe ejecutivo')
-   button(top,syncing?'…':'Actualizar',()=>void refreshData()).disabled=syncing||generating
+   button(top,syncing?'…':'Actualizar',()=>void refreshData()).disabled=syncing||generating||alertBusy
    el(h,'small',syncing?'Actualizando…':!ready()?'Datos sin verificar · '+when(db.success):'Actualizado · '+when(checked))
    const nav=el(h,'div','','ex-tabs')
    for(const [k,title] of [['summary','Resumen'],['alerts','Alertas'],['reports','Informe IA']]){
-    const b=button(nav,title,()=>{tab=k;detail=null;focused='';render()},tab===k?'selected':'')
-    b.setAttribute('aria-pressed',String(tab===k))
+    const b=button(nav,title,()=>{if(alertBusy)return;if(tab!==k){renderedAlertScope='';alertSelection.reset();alertScope='';alertResult=null}tab=k;detail=null;focused='';render()},tab===k?'selected':'')
+    b.setAttribute('aria-pressed',String(tab===k));b.disabled=alertBusy
    }
-   if(!view && tab!=='reports'){el(h,'p','Sin datos de tableros disponibles.');return}
-   if(view?.repeated.length)el(h,'p','Hay tareas duplicadas entre tableros. Sincroniza para revisar.')
-   if(!focused&&view&&!generating)filterUI(h)
-   if(tab==='reports')reports(h)
-   else if(tab==='summary')summary(h)
+   if(!view && tab!=='reports')el(h,'p','Sin datos de tableros disponibles.')
    else{
-    if(!db.rules?.states||!db.rules?.format)el(h,'p','Estados y fechas pendientes de Desktop actualizado. Los conteos son provisionales.','muted')
-    alerts(h)
+    if(view?.repeated.length)el(h,'p','Hay tareas duplicadas entre tableros. Sincroniza para revisar.')
+    if(!focused&&view&&!generating)filterUI(h)
+    if(tab==='reports')reports(h)
+    else if(tab==='summary')summary(h)
+    else{
+     if(!db.rules?.states||!db.rules?.format)el(h,'p','Estados y fechas pendientes de Desktop actualizado. Los conteos son provisionales.','muted')
+     alerts(h)
+    }
    }
+   host.replaceChildren(h);renderedAlertScope=scope
+   restoreAlertPosition(host,saved)
  }
  function install(){
-   $('#exec-open').onclick=()=>{setMobileView('executive');tab='summary';detail=null;focused='';render();void refreshData()}
+   $('#exec-open').onclick=()=>{setMobileView('executive');if(!alertBusy){tab='summary';renderedAlertScope=alertScope='';alertSelection.reset();alertResult=detail=null;focused=''}render();void refreshData()}
    $('#exec-retry').onclick=()=>void refreshData()
-   $('#task-dialog').addEventListener('close',()=>{if(editor){editor=null;void refreshData()}})
-   const update=()=>{if(state.mobileView==='executive'&&!editor&&!generating&&!deciding&&!document.hidden&&!root().contains(document.activeElement))void refreshData(true,false)}
+   $('#task-dialog').addEventListener('close',()=>{
+     if(!editor)return
+     if(editor.position&&editor.scope===alertScope&&tab==='alerts'&&state.mobileView==='executive')restoreAlertPosition(root(),editor.position)
+     editor=null;void refreshData()
+   })
+   const update=()=>{if(state.mobileView==='executive'&&!editor&&!generating&&!deciding&&!alertBusy&&!document.hidden&&!root().contains(document.activeElement))void refreshData(true,false)}
    window.addEventListener('online',()=>{if(uid)void refreshData()})
    window.addEventListener('offline',()=>{checked=0;render();diagnostic()})
    document.addEventListener('visibilitychange',update)
    setInterval(()=>{if(checked&&Date.now()-checked>90000&&!root().querySelector('details[open]'))update()},60000)
  }
- return {install,reset,draft,assertVersion,diagnostic,alertRows,start:()=>refreshData(false)}
+ return {install,reset,draft,assertVersion,diagnostic,alertRows,enableAlertActions,createAlertSelection,applyAlertBatch,start:()=>refreshData(false)}
 })()

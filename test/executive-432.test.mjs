@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {stripTypeScriptTypes} from 'node:module'
 import {runInNewContext} from 'node:vm'
 import '../executive-domain.js'
+import '../alert-decisions.js'
 import '../report-files.js'
 const read=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8').replaceAll('\r\n','\n')
 function fixture(){
@@ -17,9 +18,9 @@ for(let i=0;i<6;i++){
 return {uid,pages,boards}
 }
 test('V43.2 identical domain in PWA, mirror and server, no privileged keys',()=>{
- for(const f of ['executive-domain.js','executive.js','report-files.js']){
+ for(const f of ['executive-domain.js','executive.js','report-files.js','alert-decisions.js']){
    assert.equal(read(f),read('dist/'+f))
-   assert.ok(read('sw.js').includes(f+'?v=4321'))
+   assert.ok(read('sw.js').includes(f+'?v=4322'))
    assert.doesNotMatch(read(f),/service_role|OPENAI_API_KEY|sk-proj-|console\./)
  }
  assert.equal(read('executive-domain.js'),read('supabase/functions/_shared/executive-domain.js'))
@@ -45,7 +46,8 @@ test('V43.2 La Paz midnight, real IDs, no descendant duplication, empty, undated
 })
 test('V43.2 server session, filtered context, no transcripts, invalid proposals, manual generation, retry and failure',async()=>{
  const f=fixture(),saved=new Map(),claims=new Set(),contexts=[]
- let handle,fail=false
+ f.boards[0].snapshot.boardCards[0].dueDate='2000-01-01'
+ let handle,fail=false,profile=[],receipts=[]
  const fetch=async(url,opts)=>{
    const body=opts.body&&JSON.parse(opts.body),reply=Response.json.bind(Response)
    if(url.includes('/auth/'))return reply({id:f.uid})
@@ -55,7 +57,8 @@ test('V43.2 server session, filtered context, no transcripts, invalid proposals,
     return reply(true)
    }
    if(url.includes('kind=eq.report'))return reply([...saved].filter(([id])=>url.endsWith(id)).map(([,body])=>({body})))
-   if(url.includes('kind=eq.rules'))return reply([])
+   if(url.includes('kind=eq.rules'))return reply(profile)
+   if(url.includes('kind=eq.alert'))return reply(receipts)
    if(url.includes('nexo_shared_boards'))return reply(f.boards)
    if(url.includes('nexo_workspaces'))return reply([{pages:f.pages}])
    if(url.includes('nexo_history'))return reply([{kind:'meeting',id:'m',body:{createdAt:'2026-12-08',transcript:'NO DISCLOSE',tasks:[{id:'a',title:'Revisar plazo',responsible:'Raúl',area:'Logística'}]}}])
@@ -68,8 +71,8 @@ test('V43.2 server session, filtered context, no transcripts, invalid proposals,
    }
    throw Error('unexpected request')
  }
- runInNewContext(stripTypeScriptTypes(read('supabase/functions/nexo-executive/index.ts').replace(/^import .*\n/,'').replace(/^export /gm,'')),{
-  Deno:{serve:fn=>handle=fn,env:{get:()=> 'https://example.test'}},fetch,Response,AbortSignal,crypto,ExecutiveDomain
+ runInNewContext(stripTypeScriptTypes(read('supabase/functions/nexo-executive/index.ts').replace(/^import .*\n/gm,'').replace(/^export /gm,'')),{
+  Deno:{serve:fn=>handle=fn,env:{get:()=> 'https://example.test'}},fetch,Response,AbortSignal,crypto,ExecutiveDomain,NexoAlertDecisions
  })
  const id=crypto.randomUUID()
  const post=(id,withToken=true)=>handle(new Request('https://example.test',{method:'POST',headers:withToken?{authorization:'Bearer fixture'}:{},body:JSON.stringify({id,filters:{areas:['Logística']}})}))
@@ -84,8 +87,14 @@ test('V43.2 server session, filtered context, no transcripts, invalid proposals,
  assert.doesNotMatch(JSON.stringify(contexts),/Detalle interno|NO DISCLOSE|María/)
  assert.equal((await (await post(id)).json()).id,id)
  assert.equal(contexts.length,1)
+ const current=ExecutiveDomain.calculate(f).alerts.find(a=>a.key==='overdue:t0')
+ const baseDecisionId=crypto.randomUUID()
+ profile=[{body:{states:[[current.key,{state:'pending',importance:current.importance,condition:JSON.stringify(current.condition),decisionId:baseDecisionId}]]}}]
+ receipts=[{id:'b'.repeat(64),kind:'alert',rev:3,body:{key:current.key,baseDecisionId,decisionId:crypto.randomUUID(),
+   updatedAt:new Date().toISOString(),snoozedUntil:'',state:'dismissed'}}]
  f.boards[0].nexo_board_members[0].role='viewer'
  assert.equal((await (await post(crypto.randomUUID())).json()).actions.length,0)
+ assert.equal(contexts[1].criticalAlertsGlobal,contexts[0].criticalAlertsGlobal-1)
  fail=true;const other=crypto.randomUUID()
  assert.equal((await post(other)).status,502)
  assert.equal((await post(other)).status,409)
