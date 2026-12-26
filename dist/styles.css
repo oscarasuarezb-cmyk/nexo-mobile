@@ -68,3 +68,12 @@
 .ex-bar{width:100%;margin:6px 0;border-radius:7px;border:0;background:linear-gradient(to right,#d8ebde var(--share),#f7f7f4 var(--share));color:#23382f;padding:10px;text-align:left;font-size:14px}
 #exec-body .ex-group p{padding:7px 0;border-top:1px solid #efeeec}
 #exec-body .ex-group select{margin-bottom:10px}
+
+.ex-alert-item{display:grid;gap:8px;min-width:0}
+
+.ex-alert-toolbar{position:sticky;top:58px;z-index:9;background:#f7f6f3;border:1px solid #e2e0da;border-radius:12px;padding:8px;display:grid;gap:6px;box-shadow:0 3px 10px #24232112}
+.ex-alert-check{display:flex;align-items:center;gap:7px;min-height:44px;cursor:pointer}
+.ex-alert-check input{width:18px;height:18px;accent-color:#295e45;flex:none}
+.ex-alert-actions,.ex-alert-individual{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#exec-body .ex-alert-actions button,#exec-body .ex-alert-individual button{min-width:0;font-size:12px;padding:6px 9px}
+.ex-alert-individual .ex-alert-check{margin-right:auto}
