@@ -1,32 +1,30 @@
-# Alertas ejecutivas — preparación de mejora de usabilidad
+# NEXO Mobile 0.43.2.2 · Alertas del Informe ejecutivo
 
-Base de Mobile: `5c4db3d91b4b3d2b1916ebaaf751ba8b21477249` (V0.43.2.1).
+## Estado
 
-## Cambios preparados
+La copia local parte del borrador [PR 10](https://github.com/oscarasuarezb-cmyk/nexo-mobile/pull/10) en `99c0b1a25c92baaa91a49aad5256d6bf1eba70a9`. Los cambios están preparados para validación coordinada con Desktop. No se han publicado ni se ha conectado la prueba a datos de producción.
 
-- Renderizado atómico de Informe ejecutivo y restauración del ancla visual por clave persistente de alerta, incluida la siguiente alerta si desaparece la visible. Conserva los registros asociados expandidos. El alcance de restauración se reinicia al cambiar de filtros, pestaña o cuenta.
-- Controlador de selección individual, selección de todo el conjunto elegible filtrado (no solo el viewport), selección parcial y limpieza. Barra fija y acciones individuales/masivas preparadas mediante `Executive432.enableAlertActions(adapter)`.
-- Cada operación llama una vez al servicio individual autorizado; no considera éxito un HTTP 200 sin acuse persistido. La cancelación de descarte no ejecuta nada; un fallo parcial conserva las selecciones no confirmadas que siguen siendo elegibles. El procesamiento se detiene ante un cambio de autorización.
+## Gestión de alertas
 
-## Bloqueo de integración (no publicar todavía)
+- La interfaz conserva la posición de la primera alerta visible con su clave y su desplazamiento. Al cambiar una decisión, la fecha de actualización puede moverla al principio. En ese caso se toma la siguiente alerta sin modificar. Si el lote afecta a todas las visibles se conserva la posición numérica dentro de los límites de la lista. Se mantienen los detalles abiertos y se restaura la posición tras cerrar el editor de tareas.
+- La barra fija muestra el total de seleccionadas y la cantidad que admite cada acción. Seleccionar todas incluye las alertas elegibles del filtro actual, aunque estén fuera de la pantalla. Cambiar los filtros, la pestaña o la cuenta limpia la selección.
+- Para revisar y descartar se excluyen los estados ya aplicados. Posponer fija un plazo de 24 horas con el reloj del servidor y respeta las reglas de Desktop. Descartar requiere confirmación. Ninguna de estas operaciones escribe en las tareas.
+- Cada acuse incluye la clave, la decisión y la revisión del servidor. Una respuesta perdida se contrasta con el recibo de la operación. Ante un fallo parcial quedan marcadas las alertas pendientes de confirmar. Reintentar fallidas procesa solo las seleccionadas que conservan la misma versión. Si cambió la alerta se debe revisar su estado actual.
+- La gestión requiere conexión, una sesión válida y alertas publicadas por Desktop con `decisionId` y la misma condición e importancia. Las demás muestran que falta sincronizar. Las ediciones de tareas conservan sus permisos de tablero.
 
-La versión actual de Mobile **no dispone de un servicio individual de decisiones de alertas**. `executive.js` recibe `rules.states` desde `nexo_reports`, y `nexo_report_put('rules','desktop',...)` reemplaza todo el documento de reglas. Escribir desde Mobile ese documento sin coordinar con Desktop podría perder cambios de cualquiera de los dispositivos. Tampoco se conoce el campo y vencimiento de la postergación implementados en Desktop.
+## Integración y puesta en servicio
 
-Por eso **la barra y las casillas permanecen fuera de la interfaz** hasta conectar un adaptador verificado. El código no invoca nuevas RPC, no modifica Supabase ni altera reglas de generación de alertas. No hay simulación de éxito en producción.
+1. Respaldar el entorno de destino antes de publicar. El respaldo local del borrador incluye los archivos de Supabase y el código de la PWA.
+2. Aplicar en un entorno de prueba la migración `supabase/migrations/20261226170000_nexo_alert_decisions.sql` después de la migración de informes 432. Amplía el tipo de registro admitido en `nexo_reports`, conserva la política de lectura por propietario y restringe las dos funciones a usuarios autenticados. No concede escritura directa a los clientes.
+3. Actualizar la función `nexo-executive` con `_shared/alert-decisions.js`. La PWA y los informes usan el mismo criterio para aceptar recibos.
+4. Actualizar y sincronizar Desktop. La RPC `nexo_rules_put_if_current(payload, alert_cursor)` devuelve falso si llegó un recibo que todavía no se leyó. Desktop debe volver a sincronizar antes de publicar el perfil.
+5. Publicar la PWA desde la raíz siguiendo el flujo de GitHub Pages existente. Verificar en Más la versión 0.43.2.2 y la caché 4322. El cliente invoca `nexo_alert_apply(expected_owner, alert_key, expected_decision_id, decision_id, desired_state)`. El servidor valida la sesión, la existencia de la clave en el perfil y la decisión anterior, y conserva un recibo por usuario y clave. Una repetición conserva la hora y la postergación inicial. Mobile nunca reemplaza las reglas de Desktop.
+6. Verificar en dos equipos los cambios en ambas direcciones, la reconexión, una actualización simultánea y los filtros. Mantener el borrador sin fusionar hasta validar el despliegue coordinado.
 
-El adaptador debe implementarse a partir del código Desktop real:
+## Pruebas y recuperación
 
-- `can(row, action)` determina elegibilidad de `reviewed`, `snoozed` o `dismissed` según el servicio existente.
-- `execute(row, action)` valida sesión, clave, revisión y estado; invoca exactamente el servicio individual autorizado, resuelve respuestas ambiguas y devuelve `{key, action, persisted: true}` solo tras confirmación. Descarta únicamente la alerta, nunca la tarea. Debe garantizar idempotencia de reintentos y sincronización/reconciliación con Desktop sin reemplazar el snapshot.
-- Vincular el adaptador tras cargar cada cuenta; se invalida al restablecer la sesión. Validar concurrencia, sincronización y reglas reales de postergación antes de activarlo; no ampliar permisos.
-
-El repositorio Desktop no estaba disponible. No se implementó ni instaló el cambio en Windows. La versión y la caché de publicación no se incrementan en este borrador; al completar la integración, ajustar versiones y probar el despliegue coordinado.
-
-## Evidencia y recuperación
-
-- `npm test`: 39/39 (32 existentes y 7 nuevas; datos sintéticos).
-- `npm run check` y `node --check` de ambos `executive.js`: correctos.
-- Las pruebas nuevas cubren restauración del ancla, desaparición del registro, expansión, selección, cambio de alcance, deduplicación, acuses, fallo parcial, cambio de sesión y cancelación de descarte con adaptador sintético. No se pudo ejecutar Chromium: falta el binario del navegador en el entorno. Validaciones visuales reales en Android y Windows pendientes.
-- Sin nuevas migraciones, sin datos de producción consultados/modificados y sin cambios en identidad, recordatorios, Outlook, dominio ejecutivo ni permisos.
-- Mantener las 73 pruebas funcionales históricas y la regresión pendiente de recordatorios autónomos; no convertir las pruebas unitarias en aprobaciones físicas.
-- Recuperación: la rama principal se conserva en el commit base. La rama correctiva se puede abandonar sin revertir datos ni instalar una compilación nueva.
+- Ejecutar `npm test` y `npm run check`. En PostgreSQL aislado, ejecutar `test/alert-decisions.sql` después de ambas migraciones. La prueba usa una cuenta ficticia y revierte la transacción.
+- Para comprobar la equivalencia de fórmulas, indicar la carpeta de Desktop en `NEXO_DESKTOP_DIR` y ejecutar `node scripts/build-domain.mjs --check`. El generador localiza las funciones de alerta por nombre para que los cambios en el esquema de sincronización no desplacen el código extraído.
+- Pruebas locales realizadas con Chrome en formato móvil y PostgreSQL efímero PGlite. Se usaron 24 alertas de muestra, un filtro de 12 y un fallo simulado. Se comprobó el desplazamiento tras tres acciones, el guardado del editor con tablero simulado, el descarte cancelado y confirmado, el reintento de una sola alerta, la recarga y cuatro anchos de pantalla.
+- Quedan pendientes las pruebas físicas y la sincronización contra un entorno real. Las 73 pruebas históricas permanecen registradas por separado, incluida la regresión pendiente de recordatorios autónomos.
+- Para volver a la interfaz anterior, recuperar la publicación previa y actualizar la caché. Conservar los recibos y sincronizarlos antes de retirar componentes. No eliminar registros de usuarios ni revertir la restricción de tipos mientras existan recibos.

@@ -1,4 +1,5 @@
 import '../_shared/executive-domain.js'
+import '../_shared/alert-decisions.js'
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization,apikey,content-type","Access-Control-Allow-Methods":"POST,OPTIONS"};
 const json=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json"}});
 const clean=(value:unknown)=>String(value??'').trim();
@@ -61,7 +62,17 @@ Deno.serve(async(req:Request)=>{
      read('nexo_reports?kind=eq.rules&select=body')])
    if(!space.length||records.length>=1000||boards.length>=1000)return json({error:'Datos incompletos'},409)
    const meetings=records.filter((x:any)=>x.kind==='meeting').map((r:any)=>({...r.body,pageId:r.id,title:records.find((x:any)=>x.kind==='name'&&x.id===r.id)?.body.title||'Reunión'}))
-   const {snapshot,repeated}=domain.calculate({boards,pages:space[0].pages||[],uid:user.id,meetings,rules:profile[0]?.body,filters})
+   let rules=profile[0]?.body
+   if(rules?.states?.some((pair:any)=>pair[1]?.decisionId)){
+     const receipts:any[]=[]
+     for(;;){
+       const rows=await read('nexo_reports?kind=eq.alert&select=id,kind,rev,body&order=rev.asc&limit=500&rev=gt.'+(receipts.at(-1)?.rev||0))
+       receipts.push(...rows)
+       if(rows.length<500)break
+     }
+     rules=(globalThis as any).NexoAlertDecisions.merge(rules,receipts)
+   }
+   const {snapshot,repeated}=domain.calculate({boards,pages:space[0].pages||[],uid:user.id,meetings,rules,filters})
    if(repeated.length)return json({error:'Sincronización de tareas pendiente'},409)
    if(!snapshot.tasks.length&&!snapshot.meetings.length)return json({error:'No hay datos para el período'},422)
    const context=contextFor(snapshot)

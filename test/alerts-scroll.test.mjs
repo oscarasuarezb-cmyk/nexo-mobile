@@ -13,7 +13,7 @@ function harness(){
  })}
  const document={scrollingElement:scroller,querySelector:()=>({getBoundingClientRect:()=>({bottom:58})})}
  const helpers=runInNewContext(source.replace('return {install,reset,draft,assertVersion,diagnostic,alertRows,enableAlertActions,createAlertSelection,applyAlertBatch,start:', 'return {captureAlertPosition,restoreAlertPosition,install,reset,draft,assertVersion,diagnostic,alertRows,enableAlertActions,createAlertSelection,applyAlertBatch,start:')+';Executive432',{ExecutiveDomain:{},document,window:{innerHeight:700}})
- return {scroller,host,setRows,capture:()=>helpers.captureAlertPosition(host),restore:s=>helpers.restoreAlertPosition(host,s),rows:()=>rows}
+ return {scroller,host,setRows,capture:moved=>helpers.captureAlertPosition(host,moved),restore:s=>helpers.restoreAlertPosition(host,s),rows:()=>rows}
 }
 test('restores by key when alert moves, not by index or raw scrollTop',()=>{
  const h=harness();h.setRows(['a','b','c','d','e','f']);h.scroller.scrollTop=360
@@ -35,4 +35,17 @@ test('restores associated-record expansion and falls back when every key disappe
  assert.equal(h.rows()[2].querySelector('details').open,true)
  h.setRows(['other']);h.scroller.scrollTop=0;h.restore(before)
  assert.equal(h.scroller.scrollTop,360)
+})
+test('skip the reviewed row when its new timestamp moves it to the top',()=>{
+ const h=harness();h.setRows(['a','b','c','d','e','f']);h.scroller.scrollTop=360
+ const before=h.capture(new Set(['b']))
+ h.setRows(['b','a','c','d','e','f']);h.scroller.scrollTop=0
+ h.restore(before);assert.equal(h.rows()[2].getBoundingClientRect().top,before.offset)
+})
+test('a full batch keeps scrollTop instead of seeking an off-screen failure',()=>{
+ const h=harness(),rows=Array.from({length:30},(_,i)=>String(i))
+ h.setRows(rows);h.scroller.scrollTop=1400
+ const before=h.capture(new Set(rows.slice(0,-1)))
+ h.setRows(rows.reverse());h.scroller.scrollTop=0;h.restore(before)
+ assert.equal(h.scroller.scrollTop,1400)
 })
